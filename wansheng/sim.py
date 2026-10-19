@@ -1,0 +1,406 @@
+# -*- coding: utf-8 -*-
+"""模拟引擎：时间推进、代谢、资源再生、行动推进、按需 AI 调度、死亡结算。
+
+对应设计文档：
+- 4.3 不要求所有人物每秒调用 AI：睡眠恢复、植物生长、普通移动由模拟系统推进；
+  遇到新信息、冲突、危险、复杂计划或重要交流时，再按需调用模型。
+- 5.1 行动闭环的第 5、6、7 步（执行、结算、反馈）在这里发生。
+- 6.3 死亡后的记忆清理。
+- 6.4 历史记录的成本控制。
+- 8.2 混合模拟精度：阶段一只有单一精度；LOD 的挂载点已在 tick() 中标注。
+
+时间单位：1 tick = 1 游戏小时。
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from .actions import Action, Outcome, start_action
+from .ai import AiScheduler, Brain, Intent, apply_claims, build_view
+from .model import BODY_MAX, GOAL_TEXT_LIMIT, Goal, Person
+from .world import TRAVEL_SIGHT, World, observe_surroundings
+
+# ---- 代谢速率（每 tick = 1 小时）----
+# 数值目标是：一个成年人从饱足到极饿约 4 天、到极渴约 2.5 天、清醒 26 小时后力竭。
+# 文档开篇即声明「具体模型、数值……需要在原型阶段通过测试确定」，这些常数就是原型阶段的起点。
+HUNGER_RATE = 1.00
+THIRST_RATE = 1.70
+FATIGUE_RATE = 3.80
+YEAR_PER_TICK = 1.0 / (365.0 * 24.0)
+
+# ---- 资源再生速率（每 tick）。0 表示不可再生 ----
+REGEN_RATE = {
+    "water": 3.000,
+    "berry": 0.140,
+    "fiber": 0.120,
+    "wood": 0.050,
+    "game": 0.040,
+    "stone": 0.000,   # 石料不可再生：文明越发展，好石料越稀缺
+}
+
+# 客观历史的保留策略（文档 6.4：区分重要事件与普通重复行为）
+HISTORY_SOFT_LIMIT = 20000
+KEEP_IMPORTANCE = 0.5
+
+
+class Simulation:
+    """世界推进器。它自己不改变世界状态，只调度行动与自然过程。"""
+
+    def __init__(self, world: World,
+                 brains: dict[str, Brain] | None = None,
+                 scheduler: AiScheduler | None = None,
+                 trace_pids: set[int] | None = None,
+                 fallback: Brain | None = None):
+        self.world = world
+        self.brains = brains or {}
+        # 文档 10.1：模型不可用时，可以等待、重试，或按玩家设置切换备用模型。
+        self.fallback = fallback
+        self.scheduler = scheduler or AiScheduler()
+        self.trace_pids: set[int] = set(trace_pids or ())
+        self.trace_log: list[dict] = []
+        # AI 拿到的上一回合反馈（短程上下文，不进入存档，也不影响规则结算）
+        self.last_results: dict[int, str] = {}
+        self.model_failures = 0
+        self.max_steps = 0
+
+    # ---- 对外接口 ----
+    def brain_for(self, person: Person) -> Brain | None:
+        return self.brains.get(person.model_id) or self.brains.get("default")
+
+    def tick(self) -> None:
+        w = self.world
+        w.tick += 1
+
+        # 8.2 混合模拟精度：真实实现会在这里按区域选择精度。
+        # 阶段一只有单一精度，保留挂载点以便阶段四接入批量结算。
+        self.metabolize()
+        self.settle_deaths()
+        self.regenerate()
+        self.decay_items()
+        self.advance_actions()
+        self.poll_brains()
+
+        if w.tick % w.cfg.ticks_per_day == 0:
+            self.compact_history()
+
+    def run(self, ticks: int) -> None:
+        for _ in range(int(ticks)):
+            self.tick()
+
+    def run_days(self, days: float) -> None:
+        self.run(round(days * self.world.cfg.ticks_per_day))
+
+    # ---- 1. 自然与生命模拟（文档 10 章「自然与生命模拟器」）----
+    def metabolize(self) -> None:
+        for pid in sorted(self.world.people):
+            p = self.world.people[pid]
+            if not p.alive:
+                continue
+            resting = p.action is not None and p.action.action.NAME == "rest"
+
+            p.hunger = min(BODY_MAX, p.hunger + HUNGER_RATE)
+            p.thirst = min(BODY_MAX, p.thirst + THIRST_RATE)
+            if not resting:
+                p.fatigue = min(BODY_MAX, p.fatigue + FATIGUE_RATE)
+
+            dmg = 0.0
+            if p.thirst > 88:
+                dmg += 3.5
+            elif p.thirst > 75:
+                dmg += 1.2
+            if p.hunger > 88:
+                dmg += 2.2
+            elif p.hunger > 75:
+                dmg += 0.8
+            if p.fatigue > 95:
+                dmg += 0.5
+
+            if dmg > 0:
+                p.health = max(0.0, p.health - dmg)
+            elif p.health > 0 and p.hunger < 45 and p.thirst < 45 and p.fatigue < 70:
+                # health 恰好为 0 的人不再自然恢复，交由 settle_deaths 处理
+                p.health = min(BODY_MAX, p.health + 0.35)
+
+            p.age_years += YEAR_PER_TICK
+
+    def _death_cause(self, p: Person) -> str:
+        if p.thirst > 85:
+            return "脱水"
+        if p.hunger > 85:
+            return "饥饿"
+        if p.fatigue > 95:
+            return "力竭"
+        return "伤病"
+
+    def settle_deaths(self) -> list[Person]:
+        died = []
+        for pid in sorted(self.world.people):
+            p = self.world.people[pid]
+            if not p.alive or p.health > 0:
+                continue
+            p.alive = False
+            p.death_tick = self.world.tick
+            p.death_cause = self._death_cause(p)
+            p.action = None
+            # 文档 6.3：先判断是否还有其他生命或遗物保存着关于他的信息，
+            # 再决定个人记忆是否可以清除。
+            cleaned = self.cleanup_memory(p)
+            self.world.add_event(
+                "death",
+                f"{p.name} 死于{p.death_cause}，享年 {p.age_years:.1f} 岁"
+                + ("，世上已无人记得他" if cleaned else ""),
+                actors=[p.pid], pos=p.pos, importance=0.95)
+            self.trace("结算", p.pid, f"死亡：{p.death_cause}")
+            died.append(p)
+        return died
+
+    def cleanup_memory(self, person: Person) -> bool:
+        """文档 6.3 死亡后的记忆清理。
+
+        只有当没有其他生命记得他、也没有物品或记录保存相关信息时，
+        个人记忆才清除。清除个人记忆不等于删除世界历史，也不等于让他的物品消失。
+        """
+        # 「有人记得他」不能靠姓名子串判断。姓名只有两个汉字，命中了
+        # 「我在石原缝里找到一个果子」这种完全无关的记忆，就会让记忆清理永不触发。
+        # 改为按结构化事实判断：记忆标签里记录了他，或者有人对他持有信念。
+        remembered = any(
+            m.tags.get("about") == person.pid or m.tags.get("from") == person.pid
+            for other in self.world.living() for m in other.memories
+        )
+        has_belief = any(
+            b.about_pid == person.pid or b.source_pid == person.pid
+            for other in self.world.living() for b in other.beliefs.values()
+        )
+        # 有人把他的名字记进了社会认知，也算「记得」
+        in_social = any(person.pid in other.social_map for other in self.world.living())
+        # 他留下的物品是「世界遗留物」；文档 6.3 说这属于另一层，不阻止个人记忆清除，
+        # 但会让「世上已无人记得他」这句话变得不准确，所以单独报告而不作为保留理由。
+        has_relic = any(it.created_by == person.pid for it in self.world.items.values())
+        # 注意：此处必须在写入死亡事件之前调用，否则事件本身会让条件恒为真。
+        if remembered or has_belief or in_social:
+            return False
+        person.memories.clear()
+        person.social_map.clear()
+        person.beliefs.clear()
+        return True
+
+    # ---- 2. 资源再生与物品生命周期 ----
+    def regenerate(self) -> None:
+        t = self.world.terrain
+        for kind, rate in REGEN_RATE.items():
+            if rate <= 0:
+                continue
+            cap = t.capacity.get(kind)
+            cur = t.resource.get(kind)
+            if cap is None or cur is None:
+                continue
+            mask = cap > 1e-6
+            if not mask.any():
+                continue
+            growth = rate * (1.0 - cur / np.maximum(cap, 1e-6))
+            np.clip(growth, 0.0, None, out=growth)
+            cur[mask] += growth[mask]
+            np.minimum(cur, cap, out=cur)
+
+    def decay_items(self) -> None:
+        w = self.world
+        for iid in sorted(w.items):
+            it = w.items[iid]
+            d = it.definition
+            if d.category == "fixture":
+                it.durability -= 1.0
+                if it.durability <= 0:
+                    owner = w.people.get(it.created_by) if it.created_by else None
+                    w.add_event("fixture_gone",
+                                f"{owner.name if owner else '有人'}留下的{it.name}熄灭了",
+                                pos=it.pos, importance=0.2)
+                    w.remove_item(iid)
+                continue
+            if d.decay_per_day > 0:
+                it.quality = max(0.0, it.quality - d.decay_per_day / (24.0 * 20.0))
+                if it.quality <= 0.05:
+                    w.remove_item(iid)
+
+    # ---- 3. 行动推进（文档 5.1 第 5、6、7 步）----
+    def advance_actions(self) -> None:
+        w = self.world
+        for pid in sorted(w.people):
+            p = w.people[pid]
+            st = p.action
+            if not p.alive or st is None:
+                continue
+
+            st.remaining -= 1
+            st.action.on_tick(w, p)
+
+            if st.remaining <= 0:
+                action = st.action
+                p.action = None
+                try:
+                    outcome = action.complete(w, p)
+                except Exception as exc:  # 规则层出错不能让世界停摆
+                    outcome = Outcome(False, f"行动结算异常：{type(exc).__name__}")
+                    self.model_failures += 1
+                self.feedback(p, action, outcome)
+
+    def feedback(self, person: Person, action: Action, outcome: Outcome) -> None:
+        """文档 5.1 第 7 步：把真实结果交给人物，形成新记忆或修正原有认识。"""
+        self.last_results[person.pid] = outcome.text
+        if outcome.partial:
+            self.world.stats["actions_partial"] += 1
+        # 做完一件事，顺手看一眼身边 —— 人物的地理知识必须随行动而更新，
+        # 否则他会一直按过时的记忆行动。
+        observe_surroundings(self.world, person, radius=TRAVEL_SIGHT)
+        self.trace("结算", person.pid, f"{action.describe()} → {outcome.text}")
+        for line in outcome.log:
+            self.trace("结算", person.pid, "　" + line)
+        self.trace("反馈", person.pid, f"记忆更新：{outcome.text}")
+
+    # ---- 4. AI 调度（文档 4.3、10.1）----
+    def poll_brains(self) -> None:
+        w = self.world
+        for pid in sorted(w.people):
+            p = w.people[pid]
+            if not self.scheduler.due(w, p):
+                continue
+            brain = self.brain_for(p)
+            if brain is None:
+                continue
+
+            view = build_view(w, p, self.last_results.get(p.pid))
+            self.trace("观察", p.pid,
+                       f"{p.name} 在第 {view.day} 天，位于 {view.pos}，"
+                       f"饥饿 {view.hunger:.0f} 口渴 {view.thirst:.0f} 疲劳 {view.fatigue:.0f}，"
+                       f"已知地块 {len(view.known_tiles)} 处")
+
+            try:
+                intent = brain.decide(view)
+            except Exception as exc:
+                # 文档 12 章风险表：模型服务或网络不可用时，基础模拟仍可运行。
+                self.model_failures += 1
+                w.add_event("ai_failure",
+                            f"{p.name} 的模型调用失败（{type(exc).__name__}），世界继续运行",
+                            actors=[p.pid], pos=p.pos, importance=0.3)
+                self.trace("思考", p.pid, f"模型失败：{type(exc).__name__}，尝试备用模型")
+                intent = None
+                # 文档 10.1：模型不可用时，可以等待、重试，或按玩家设置切换备用模型。
+                if self.fallback is not None and self.fallback is not brain:
+                    try:
+                        intent = self.fallback.decide(view)
+                        w.add_event("ai_fallback",
+                                    f"{p.name} 已切换到备用模型继续行动",
+                                    actors=[p.pid], pos=p.pos, importance=0.2)
+                        self.trace("思考", p.pid, "备用模型接管本回合决策")
+                    except Exception:
+                        intent = None
+                if intent is None:
+                    self.scheduler.note_result(w, p, None, False)
+                    continue
+
+            p.ai_calls += 1
+            w.stats["ai_calls"] += 1
+
+            if intent is None:
+                self.scheduler.note_result(w, p, None, False)
+                continue
+
+            self.trace("思考", p.pid, intent.text or "（没有想法）")
+
+            # 宣称只被核对、被记录，永远不产生世界状态变更。
+            for line in apply_claims(w, p, intent.claims):
+                self.trace("核对宣称", p.pid, line)
+
+            started = False
+            if intent.action is not None:
+                self.trace("结构化", p.pid, intent.action.describe())
+                started, verdict = start_action(w, p, intent.action)
+                self.trace("验证", p.pid, f"{verdict.code}：{verdict.reason}")
+                if started:
+                    self.trace("执行", p.pid,
+                               f"开始「{intent.action.describe()}」，预计 {p.action.total} 小时")
+                else:
+                    self.trace("执行", p.pid, "行动未发生，世界状态未改变")
+                    # 文档 5.1 第 7 步同样适用于失败：把「为什么不行」变成人物的认识，
+                    # 否则同一个人下一回合还会提出完全相同的无效行动。
+                    try:
+                        intent.action.on_rejected(w, p, verdict)
+                    except Exception:
+                        pass
+            else:
+                self.trace("结构化", p.pid, "（AI 没有提出可执行的行动）")
+
+            self.update_goal(p, intent)
+            self.scheduler.note_result(w, p, intent, started)
+
+    def update_goal(self, person: Person, intent: Intent) -> None:
+        """文档 4.4：人物可以改变或放弃目标，但应尽量能解释这种变化。
+
+        原型做法：目标类型变化时建立新目标并保留失败痕迹；类型不变则只更新描述。
+        """
+        if not intent.goal_kind:
+            return
+        # 目标描述是 AI 的自由表达，会进入持久结构（文档 6.1 第 2 层）。
+        # 因此必须限长——对抗性复核指出过一个 5004 字符的目标文本被原样写进存档。
+        text = (intent.goal_text or intent.goal_kind)[:GOAL_TEXT_LIMIT]
+        kind = intent.goal_kind[:64]
+        g = person.goal
+        if g is None or g.kind != kind:
+            person.goal = Goal(kind=kind, text=text,
+                               created_tick=self.world.tick, updated_tick=self.world.tick)
+        else:
+            g.text = text
+            g.updated_tick = self.world.tick
+
+    # ---- 5. 历史压缩（文档 6.4）----
+    def compact_history(self) -> None:
+        ev = self.world.events
+        if len(ev) <= HISTORY_SOFT_LIMIT:
+            return
+        keep = [e for e in ev if e.importance >= KEEP_IMPORTANCE]
+        keep.extend([e for e in ev if e.importance < KEEP_IMPORTANCE][-2000:])
+        keep.sort(key=lambda e: e.tick)
+        self.world.events = keep
+
+    # ---- 6. 追踪 ----
+    def trace(self, step: str, pid: int, text: str) -> None:
+        if not self.trace_pids or pid not in self.trace_pids:
+            return
+        if len(self.trace_log) >= 20000:
+            return
+        self.trace_log.append({"tick": self.world.tick, "step": step, "pid": pid, "text": text})
+
+    # ---- 7. 统计 ----
+    def stats(self) -> dict:
+        w = self.world
+        alive = w.living()
+        dead = w.dead()
+        n = max(1, len(alive))
+        knowledge_counts: dict[str, int] = {}
+        for p in alive:
+            for k in p.knowledge:
+                knowledge_counts[k] = knowledge_counts.get(k, 0) + 1
+        by_kind: dict[str, int] = {}
+        for it in w.items.values():
+            by_kind[it.kind] = by_kind.get(it.kind, 0) + it.qty
+        return {
+            "tick": w.tick,
+            "day": round(w.day, 2),
+            "population": len(alive),
+            "deaths": len(dead),
+            "avg_hunger": round(sum(p.hunger for p in alive) / n, 2),
+            "avg_thirst": round(sum(p.thirst for p in alive) / n, 2),
+            "avg_fatigue": round(sum(p.fatigue for p in alive) / n, 2),
+            "avg_health": round(sum(p.health for p in alive) / n, 2),
+            "items": len(w.items),
+            "items_by_kind": dict(sorted(by_kind.items())),
+            "events": len(w.events),
+            "knowledge": dict(sorted(knowledge_counts.items())),
+            "ai_calls": w.stats["ai_calls"],
+            "ai_polls": self.scheduler.polls,
+            "ai_skips": self.scheduler.skips,
+            "actions_started": w.stats["actions_started"],
+            "actions_rejected": w.stats["actions_rejected"],
+            "claims_made": w.stats["claims_made"],
+            "claims_unverified": w.stats["claims_rejected"],
+            "model_failures": self.model_failures,
+        }
