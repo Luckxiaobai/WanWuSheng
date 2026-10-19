@@ -135,6 +135,18 @@ class Simulation:
             if not resting:
                 p.fatigue = min(BODY_MAX, p.fatigue + FATIGUE_RATE)
 
+            # 体温变化：冬天冷，夏天热，有遮蔽的地方暖和
+            shelter = self.world.terrain.shelter[p.pos[1], p.pos[0]]
+            if si == 3:  # 冬天
+                warmth_change = -1.5 + shelter * 1.0
+            elif si == 2:  # 秋天
+                warmth_change = -0.5 + shelter * 0.5
+            elif si == 1:  # 夏天
+                warmth_change = 0.3
+            else:  # 春天
+                warmth_change = 0.0
+            p.warmth = max(0.0, min(100.0, p.warmth + warmth_change))
+
             dmg = 0.0
             if p.thirst > 88:
                 dmg += 3.5
@@ -146,6 +158,10 @@ class Simulation:
                 dmg += 0.8
             if p.fatigue > 95:
                 dmg += 0.5
+            if p.warmth < 15:
+                dmg += 2.0  # 冻坏了
+            elif p.warmth < 30:
+                dmg += 0.6  # 有点冷
 
             if dmg > 0:
                 p.health = max(0.0, p.health - dmg)

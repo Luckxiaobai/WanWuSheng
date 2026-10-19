@@ -399,6 +399,7 @@ class Person:
     hunger: float = 0.0     # 0 饱 → 100 极饿
     thirst: float = 0.0     # 0 不渴 → 100 极渴
     fatigue: float = 15.0   # 0 精神 → 100 力竭
+    warmth: float = 70.0    # 0 冻僵 → 100 很热
     health: float = BODY_MAX
 
     alive: bool = True

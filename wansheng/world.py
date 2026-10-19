@@ -252,6 +252,8 @@ class Terrain:
         # 农田和农民初始化
         t.farm = np.zeros((h, w), dtype=np.float32)
         t.farmer = np.full((h, w), -1.0, dtype=np.float32)
+        # 遮蔽等级：0=露天，1=简易棚，2=房子
+        t.shelter = np.zeros((h, w), dtype=np.float32)
         return t
 
     # ---- 存档 ----
@@ -265,6 +267,7 @@ class Terrain:
             arrays[f"resource__{k}"] = v
         arrays["farm"] = self.farm
         arrays["farmer"] = self.farmer
+        arrays["shelter"] = self.shelter
         # 硬性断言：地形场只允许 float32 / int8。
         # 一旦某条公式悄悄提升成 float64，读档时会被压回 float32 而产生误差，
         # 让存档往返「看起来一致」但读档续跑分岔。这里提前炸掉，比事后排查便宜得多。
@@ -288,7 +291,9 @@ class Terrain:
         if "farm" in arrays:
             t.farm = arrays["farm"].astype(np.float32)
         if "farmer" in arrays:
-            t.farmer = arrays["farmer"].astype(np.int32)
+            t.farmer = arrays["farmer"].astype(np.float32)
+        if "shelter" in arrays:
+            t.shelter = arrays["shelter"].astype(np.float32)
         return t
 
 

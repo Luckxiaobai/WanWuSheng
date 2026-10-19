@@ -540,3 +540,55 @@ class Harvest(Action):
         world.terrain.farmer[y, x] = -1
         memory_of(world, person, "action", f"在 {self.pos} 收获了 {qty} 份粮食", importance=0.5)
         return Outcome(True, f"{person.name} 收获了 {qty} 份粮食")
+
+
+@register
+@dataclass
+class BuildShelter(Action):
+    """建遮蔽：从露天变成简易棚，再变成房子。"""
+    NAME = "build_shelter"
+    LABEL = "建遮蔽"
+
+    pos: tuple[int, int] = (0, 0)
+
+    def describe(self) -> str:
+        return f"在 {tuple(self.pos)} 建造遮蔽"
+
+    def check(self, world: World, person: Person) -> Verdict:
+        self.pos = (int(self.pos[0]), int(self.pos[1]))
+        if not world.terrain.in_bounds(*self.pos):
+            return Verdict.deny("超出地图范围", ["in_bounds"])
+        if chebyshev(person.pos, self.pos) > 1:
+            return Verdict.deny("离得太远", ["distance"])
+        x, y = self.pos
+        current = world.terrain.shelter[y, x]
+        if current >= 2:
+            return Verdict.deny("这里已经有房子了", ["max_level"])
+        if person.health < 20:
+            return Verdict.deny("过于虚弱，无法建造", ["health"])
+        # 需要木头
+        wood = world.find_item(person, "wood")
+        if wood is None or wood.qty < 2:
+            return Verdict.deny("需要至少2份木头", ["needs_wood"])
+        return Verdict.accept(f"可以建遮蔽（当前等级 {int(current)}）")
+
+    def duration(self, world: World, person: Person) -> int:
+        return 6
+
+    def complete(self, world: World, person: Person) -> Outcome:
+        x, y = self.pos
+        # 消耗木头
+        wood = world.find_item(person, "wood")
+        if wood:
+            wood.qty -= 2
+            if wood.qty <= 0:
+                person.inventory.remove(wood.iid)
+                del world.items[wood.iid]
+        # 升级遮蔽
+        world.terrain.shelter[y, x] = min(2.0, world.terrain.shelter[y, x] + 1.0)
+        level = int(world.terrain.shelter[y, x])
+        level_name = ["露天", "简易棚", "房子"][level]
+        memory_of(world, person, "action", f"在 {self.pos} 建了{level_name}", importance=0.6)
+        world.add_event("build", f"{person.name} 在 {self.pos} 建了{level_name}",
+                        actors=[person.pid], pos=self.pos, importance=0.5)
+        return Outcome(True, f"{person.name} 建了{level_name}")
