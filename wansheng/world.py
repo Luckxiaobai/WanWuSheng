@@ -293,6 +293,8 @@ class World:
         self.people: dict[int, Person] = {}
         self.items: dict[int, Item] = {}
         self.events: list[Event] = []
+        # 死者档案：人死后留下生平记录，世界有历史感
+        self.archive: list[dict] = []
         # AI 宣称记录：只用于审计与展示，永远不能反过来改变世界状态。
         self.claims: list[dict] = []
         self.stats: dict[str, int] = {

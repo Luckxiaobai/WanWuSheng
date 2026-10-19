@@ -174,6 +174,29 @@ class Simulation:
             p.death_tick = self.world.tick
             p.death_cause = self._death_cause(p)
             p.action = None
+
+            # 存入死者档案（抄自参考实现）
+            self.world.archive.append({
+                "pid": p.pid,
+                "name": p.name,
+                "sex": p.sex,
+                "birth_tick": p.birth_tick,
+                "death_tick": p.death_tick,
+                "age_years": round(p.age_years, 1),
+                "pos": p.pos,
+                "cause": p.death_cause,
+                "mother_id": p.mother_id,
+                "father_id": p.father_id,
+                "partner_id": p.partner_id,
+                "known_concepts": sorted(p.knowledge.keys()),
+            })
+
+            # 伴侣关系解除
+            if p.partner_id and p.partner_id in self.world.people:
+                partner = self.world.people[p.partner_id]
+                if partner.alive and partner.partner_id == p.pid:
+                    partner.partner_id = None
+
             # 文档 6.3：先判断是否还有其他生命或遗物保存着关于他的信息，
             # 再决定个人记忆是否可以清除。
             cleaned = self.cleanup_memory(p)
