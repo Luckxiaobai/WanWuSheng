@@ -318,6 +318,10 @@ class World:
         self.tech_origins: dict[str, dict] = {}
         # 聚落：人聚集多了形成的村庄
         self.settlements: list[dict] = []
+        # 编年史：重要事件自动记录
+        self.chronicle: list[dict] = []
+        # 玩家：当前玩家扮演的居民
+        self.player_id: Optional[int] = None
         # AI 宣称记录：只用于审计与展示，永远不能反过来改变世界状态。
         self.claims: list[dict] = []
         self.stats: dict[str, int] = {
@@ -444,6 +448,14 @@ class World:
                    importance=importance)
         self.events.append(ev)
         return ev
+
+    def add_chronicle(self, kind: str, text: str, important: bool = False) -> None:
+        """记录编年史：重要事件自动进入历史。"""
+        year = int(self.day // 360) + 1  # 360天一年
+        self.chronicle.append({
+            "kind": kind, "text": text, "important": important,
+            "tick": self.tick, "day": self.day, "year": year,
+        })
 
     # ---- 宣称审计（文档 5.1 硬性约束、12 章风险表）----
     def record_claim(self, pid: int, text: str, accepted: bool, reason: str) -> None:

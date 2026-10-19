@@ -405,6 +405,7 @@ class Person:
     alive: bool = True
     death_tick: Optional[int] = None
     death_cause: Optional[str] = None
+    is_player: bool = False  # 是否是玩家扮演的角色
 
     # 生育与家庭
     partner_id: Optional[int] = None       # 伴侣 pid

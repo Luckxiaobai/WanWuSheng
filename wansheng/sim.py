@@ -208,6 +208,8 @@ class Simulation:
                 "partner_id": p.partner_id,
                 "known_concepts": sorted(p.knowledge.keys()),
             })
+            # 记入编年史
+            self.world.add_chronicle("death", f"{p.name}死于{p.death_cause}，{round(p.age_years)}岁", important=True)
 
             # 伴侣关系解除
             if p.partner_id and p.partner_id in self.world.people:
@@ -284,6 +286,13 @@ class Simulation:
                     w.add_event("birth", f"{p.name} 怀孕了，孩子的父亲是 {partner.name}",
                                 actors=[p.pid, partner.pid], pos=p.pos, importance=0.7)
 
+        # 玩家投胎：如果玩家死了，下一个出生的孩子就是新玩家
+        player_alive = any(p.alive and p.is_player for p in self.world.people.values())
+        if not player_alive and newborns:
+            newborns[0].is_player = True
+            self.world.player_id = newborns[0].pid
+            self.world.add_chronicle("player", f"你转世成了{newborns[0].name}", important=True)
+
         return newborns
 
     def _detect_settlements(self) -> None:
@@ -333,9 +342,10 @@ class Simulation:
                 "name": name,
                 "x": cx,
                 "y": cy,
-                "year": w.year,
+                "year": int(w.day // 360) + 1,
                 "founder_id": founder.pid,
             })
+            w.add_chronicle("settle", f"人们开始长期留在同一处，这里被叫做{name}", important=True)
             w.add_event("settle", f"人们开始长期留在同一处，这里被叫做{name}",
                         actors=[founder.pid], pos=(cx, cy), importance=0.8)
             from .world import memory_of
