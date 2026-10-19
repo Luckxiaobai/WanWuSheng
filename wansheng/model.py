@@ -405,6 +405,13 @@ class Person:
     death_tick: Optional[int] = None
     death_cause: Optional[str] = None
 
+    # 生育与家庭
+    partner_id: Optional[int] = None       # 伴侣 pid
+    pregnant_ticks: Optional[int] = None   # 怀孕天数（None=未怀孕）
+    birth_cooldown: int = 0                # 产后冷却（ticks）
+    mother_id: Optional[int] = None        # 母亲 pid
+    father_id: Optional[int] = None        # 父亲 pid
+
     inventory: list[int] = field(default_factory=list)   # item id
     knowledge: dict[str, KnowledgeEntry] = field(default_factory=dict)
     beliefs: dict[str, Belief] = field(default_factory=dict)

@@ -101,6 +101,7 @@ class Simulation:
         # 阶段一只有单一精度，保留挂载点以便阶段四接入批量结算。
         self.metabolize()
         self.settle_deaths()
+        self.reproduce()
         self.regenerate()
         self.decay_items()
         self.advance_actions()
@@ -184,6 +185,110 @@ class Simulation:
             self.trace("结算", p.pid, f"死亡：{p.death_cause}")
             died.append(p)
         return died
+
+    # ---- 生育系统（抄自参考实现，适配万物生）----
+    PREGNANCY_TICKS = 100 * 24      # 怀孕100天 = 2400 ticks
+    BIRTH_COOLDOWN_TICKS = 220 * 24  # 产后冷却220天
+
+    def reproduce(self) -> list[Person]:
+        """推进怀孕、生产、新人口诞生。返回新出生的孩子列表。"""
+        w = self.world
+        newborns: list[Person] = []
+
+        # 1. 推进怀孕天数
+        for p in w.living():
+            if p.pregnant_ticks is not None:
+                p.pregnant_ticks += 1
+                if p.pregnant_ticks >= self.PREGNANCY_TICKS:
+                    baby = self._give_birth(p)
+                    newborns.append(baby)
+
+        # 2. 产后冷却倒计时
+        for p in w.living():
+            if p.birth_cooldown > 0:
+                p.birth_cooldown -= 1
+
+        # 3. 符合条件的伴侣有概率怀孕
+        if len(w.living()) < 22:  # 人口上限，防止无限增长
+            for p in w.living():
+                if p.sex != "f" or p.pregnant_ticks is not None:
+                    continue
+                # 年龄18~46岁，不在冷却期，饥饿不严重
+                if p.age_years < 18 or p.age_years > 46:
+                    continue
+                if p.birth_cooldown > 0 or p.hunger > 70:
+                    continue
+                # 必须有伴侣
+                if p.partner_id is None:
+                    continue
+                partner = w.people.get(p.partner_id)
+                if partner is None or not partner.alive:
+                    continue
+                if partner.age_years < 16 or partner.hunger > 78:
+                    continue
+                # 距离要近
+                from .actions_basic import chebyshev
+                if chebyshev(p.pos, partner.pos) > 2:
+                    continue
+                # 双方信任度要够高（>0.7，满分1.0）
+                rel = p.relationships.get(partner.pid)
+                if rel is None or rel.trust < 0.7:
+                    continue
+
+                # 怀孕概率：人口越少概率越高
+                pop = len(w.living())
+                chance = 0.02 if pop < 8 else 0.01 if pop < 14 else 0.004
+                if w.rng("reproduce").random() < chance:
+                    p.pregnant_ticks = 0
+                    w.add_event("birth", f"{p.name} 怀孕了，孩子的父亲是 {partner.name}",
+                                actors=[p.pid, partner.pid], pos=p.pos, importance=0.7)
+
+        return newborns
+
+    def _give_birth(self, mother: Person) -> Person:
+        """生产：创建一个新的婴儿。"""
+        from .model import Person
+        from .world import observe_surroundings
+        w = self.world
+        father = w.people.get(mother.partner_id) if mother.partner_id else None
+
+        # 创建婴儿
+        pid = w.next_pid
+        w.next_pid += 1
+        baby = Person(
+            pid=pid,
+            name=f"{mother.name[0]}家的孩子",
+            sex="女" if w.rng("baby_sex").random() < 0.5 else "男",
+            birth_tick=w.tick,
+            age_years=0.0,
+            pos=mother.pos,
+            hunger=10.0,
+            thirst=10.0,
+            fatigue=0.0,
+            model_id="scripted",
+            mother_id=mother.pid,
+            father_id=father.pid if father else None,
+        )
+        # 婴儿天生就有基础认知
+        from .model import INNATE_CONCEPTS
+        for key in INNATE_CONCEPTS:
+            w.add_knowledge(baby, key, source="innate")
+        w.people[pid] = baby
+        observe_surroundings(w, baby)
+
+        mother.pregnant_ticks = None
+        mother.birth_cooldown = self.BIRTH_COOLDOWN_TICKS
+
+        # 父母与孩子自动建立关系
+        from .actions_social import _update_relationship
+        _update_relationship(w, mother, baby, familiar_delta=1.0, trust_delta=0.5)
+        if father:
+            _update_relationship(w, father, baby, familiar_delta=1.0, trust_delta=0.5)
+
+        w.add_event("birth", f"{mother.name} 生下了孩子 {baby.name}",
+                    actors=[baby.pid, mother.pid] + ([father.pid] if father else []),
+                    pos=mother.pos, importance=0.85)
+        return baby
 
     def cleanup_memory(self, person: Person) -> bool:
         """文档 6.3 死亡后的记忆清理。

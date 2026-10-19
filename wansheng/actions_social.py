@@ -52,6 +52,20 @@ def _update_relationship(world: World, person: Person, other: Person,
     if coop:
         rel.coop_count += 1
 
+    # 信任度够高时，自动成为伴侣（抄自参考实现）
+    if rel.trust > 0.85 and person.partner_id is None and other.partner_id is None:
+        # 年龄要合适
+        if 18 <= person.age_years < 50 and 18 <= other.age_years < 50:
+            person.partner_id = other.pid
+            other.partner_id = person.pid
+            world.add_event("bond", f"{person.name} 与 {other.name} 决定一起生活",
+                            actors=[person.pid, other.pid], pos=person.pos, importance=0.8)
+            from .world import memory_of
+            memory_of(world, person, "social", f"我和{other.name}决定一起生活", importance=0.7,
+                      tags={"about": other.pid})
+            memory_of(world, other, "social", f"我和{person.name}决定一起生活", importance=0.7,
+                      tags={"about": person.pid})
+
 
 @register
 @dataclass
