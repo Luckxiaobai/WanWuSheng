@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="万物生">
+  <rect width="32" height="32" rx="7" fill="#14110e"/>
+  <circle cx="23.5" cy="8.5" r="2.2" fill="#d4654a"/>
+  <path d="M6 22.5h20c.6 1.6.2 3.2-1.2 3.6H7.2C5.6 25.6 5.2 24 6 22.5z" fill="#3d6b6a"/>
+  <ellipse cx="16" cy="22.2" rx="6.2" ry="2" fill="#5c7a4a"/>
+  <path d="M16 21.6V12.2" stroke="#f3ecdf" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M16.1 14.4c2.4-.3 4.1-2 4.7-3.8-2.4.2-4.1 1.5-4.7 3.8z" fill="#5c7a4a"/>
+  <path d="M15.8 16.6c-2.6.1-4.3 1.6-4.9 3.6 2.4 0 4.1-1.3 4.9-3.6z" fill="#f3ecdf"/>
+</svg>

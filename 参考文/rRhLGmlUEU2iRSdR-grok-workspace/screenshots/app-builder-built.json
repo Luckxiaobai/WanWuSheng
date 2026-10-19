@@ -1,0 +1,41 @@
+{
+  "url": "http://127.0.0.1:8081/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "万物生",
+      "hasCanvas": true,
+      "bodyTextLen": 541,
+      "bodyTextHash": "2ff729757617c4dbadcb21f379844d6475b49cf6797bb5e352f5db9fd9de4b6e",
+      "bodyTextPrefix": "万物生 第 1 年 · 春 · 第 2 日 晴 · 无聚落 · 8 人 暂停 度日 流转 推演 拖动看土地，点一个人。 草地、河",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-built.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "万物生",
+      "hasCanvas": true,
+      "bodyTextLen": 332,
+      "bodyTextHash": "fa08514d27565d570bef6e1e01c5e08cd9046c0685c3ac306cadc2c5ae7e7250",
+      "bodyTextPrefix": "万物生 第 1 年 · 春 · 第 1 日 晴 · 无聚落 · 8 人 暂停 度日 流转 推演 还没有名字的土地 晴。土是湿的，",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-built-mobile.png"
+    }
+  },
+  "brandWarnings": [],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/app-builder-built.json",
+  "divergesFromBaseline": true,
+  "baselineReasons": [
+    "desktop: body text changed (374 -> 541 chars, hash mismatch)",
+    "mobile: body text replaced (similar length, page start changed)"
+  ]
+}

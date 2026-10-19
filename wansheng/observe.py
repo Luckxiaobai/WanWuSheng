@@ -85,8 +85,12 @@ def render_resources(world: World) -> str:
 
 
 def render_stats(stats: dict) -> str:
+    from .sim import season_name, year_of
+    day = stats['day']
+    season = season_name(day)
+    year = year_of(day)
     lines = [
-        f"第 {stats['day']:.1f} 天（tick {stats['tick']}）",
+        f"第 {year} 年 {season}　第 {day:.1f} 天（tick {stats['tick']}）",
         f"人口 {stats['population']}　死亡 {stats['deaths']}　"
         f"物品 {stats['items']}　事件 {stats['events']}",
         f"平均 饥饿 {stats['avg_hunger']:.1f}　口渴 {stats['avg_thirst']:.1f}　"

@@ -1,0 +1,197 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #12110f;
+  --color-elevated: #1c1b18;
+  --color-subtle: #26241f;
+  --color-fg: #f3f0e8;
+  --color-muted: #a39e93;
+  --color-faint: #7c776e;
+  --color-border: #34322c;
+  --color-accent: #e7e2d8;
+  --color-accent-fg: #161513;
+  --color-danger: #9a4a3c;
+  --color-map-water: #3e646c;
+  --color-map-meadow: #6d8a58;
+  --color-map-forest: #3f5c45;
+  --color-map-hill: #8a7d6c;
+  --color-map-farm: #a08a52;
+  --color-map-hut: #6a5348;
+  --font-sans: "WenQuanYi Zen Hei", "PingFang SC", "Noto Sans SC", sans-serif;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: clamp(1.5rem, 1.2rem + 1vw, 2rem);
+  --text-2xl: clamp(2rem, 1.4rem + 2vw, 3rem);
+  --text-3xl: clamp(2.5rem, 1.6rem + 3vw, 4rem);
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+
+  ::selection {
+    background: #3a3832;
+    color: var(--color-fg);
+  }
+}
+
+.safe-top {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+.safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.meter {
+  height: 0.375rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--color-subtle);
+}
+
+.meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-fg);
+  opacity: 0.82;
+}
+
+.meter.is-low > span {
+  background: var(--color-danger);
+  opacity: 1;
+}
+
+.scroll-y {
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.tab-btn {
+  min-height: 2.75rem;
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 0.75rem;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  transition: background 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  flex: 0 0 auto;
+}
+
+.tab-btn[data-active="true"] {
+  color: var(--color-fg);
+  background: var(--color-subtle);
+}
+
+.btn {
+  min-height: 2.75rem;
+  border-radius: var(--radius-md);
+  padding: 0.5rem 1rem;
+  font-size: var(--text-sm);
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-fg);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn[data-active="true"] {
+  background: var(--color-subtle);
+}
+
+.btn-primary {
+  background: var(--color-accent);
+  color: var(--color-accent-fg);
+  border-color: transparent;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--color-fg);
+}
+
+.btn-tiny {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: color-mix(in oklab, var(--color-bg) 78%, transparent);
+  color: var(--color-fg);
+}
+
+.seg {
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+  background: transparent;
+  font-size: var(--text-sm);
+  border: none;
+}
+
+.seg[data-active="true"] {
+  background: var(--color-subtle);
+  color: var(--color-fg);
+}
+
+.modal-card {
+  width: min(32rem, calc(100vw - 2rem));
+  border-radius: var(--radius-xl);
+  background: var(--color-elevated);
+  border: 1px solid var(--color-border);
+  padding: 1.25rem;
+  box-shadow: 0 24px 80px color-mix(in oklab, black 45%, transparent);
+}
+
+.title-rise {
+  animation: title-rise 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes title-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-rise {
+    animation: none;
+  }
+
+  .btn,
+  .tab-btn {
+    transition: none;
+  }
+}

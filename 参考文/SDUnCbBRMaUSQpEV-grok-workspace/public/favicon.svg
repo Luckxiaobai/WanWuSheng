@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="万物生">
+  <rect width="32" height="32" rx="7" fill="#12110f"/>
+  <path fill="#7f9698" d="M7 25h18v2.2H7z"/>
+  <path fill="#f3f0e8" d="M14.6 24.6V13.2h2.8v11.4z"/>
+  <path fill="#f3f0e8" d="M16 14.2c.2-4.6 5.6-6.6 8.2-3.6-3.2.2-6.2 2.2-8.2 3.6z"/>
+  <path fill="#7f9698" d="M16 16.4c-.2-4.4-5.4-6.4-8-3.4 3.2.2 6 2.2 8 3.4z"/>
+</svg>

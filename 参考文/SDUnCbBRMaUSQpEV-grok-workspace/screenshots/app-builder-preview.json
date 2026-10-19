@@ -1,0 +1,36 @@
+{
+  "url": "http://127.0.0.1:8080/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "万物生",
+      "hasCanvas": false,
+      "bodyTextLen": 138,
+      "bodyTextHash": "296542997a7b1cc00f397ca03ae048d5308c661941613cd8214436fa2cac87eb",
+      "bodyTextPrefix": "一个自己长出来的世界 万物生 没有写好的文明，也没有规定好的剧情。一开始只有土地、水、植物，和几个已经会思考的人。 他们自己找吃",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-preview.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "万物生",
+      "hasCanvas": false,
+      "bodyTextLen": 138,
+      "bodyTextHash": "296542997a7b1cc00f397ca03ae048d5308c661941613cd8214436fa2cac87eb",
+      "bodyTextPrefix": "一个自己长出来的世界 万物生 没有写好的文明，也没有规定好的剧情。一开始只有土地、水、植物，和几个已经会思考的人。 他们自己找吃",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-preview-mobile.png"
+    }
+  },
+  "brandWarnings": [],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/app-builder-preview.json"
+}

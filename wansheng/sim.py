@@ -28,6 +28,32 @@ THIRST_RATE = 1.70
 FATIGUE_RATE = 3.80
 YEAR_PER_TICK = 1.0 / (365.0 * 24.0)
 
+# ---- 季节系统（抄自参考实现）----
+# 360天一年，90天一季：春(0) 夏(1) 秋(2) 冬(3)
+DAYS_PER_YEAR = 360
+SEASON_LEN = 90
+SEASON_NAMES = ("春", "夏", "秋", "冬")
+
+# 季节对资源生长的倍率（春最快，冬最慢）
+SEASON_GROWTH_MULT = (1.7, 1.15, 0.62, 0.20)
+# 季节对饥饿消耗的倍率（冬天消耗更快）
+SEASON_HUNGER_MULT = (1.0, 1.0, 1.1, 1.3)
+# 季节对口渴消耗的倍率（夏天更渴）
+SEASON_THIRST_MULT = (1.0, 1.3, 1.0, 0.9)
+
+
+def season_index(day: float) -> int:
+    """根据天数返回季节索引：0=春, 1=夏, 2=秋, 3=冬"""
+    return int((day % DAYS_PER_YEAR) // SEASON_LEN)
+
+
+def season_name(day: float) -> str:
+    return SEASON_NAMES[season_index(day)]
+
+
+def year_of(day: float) -> int:
+    return int(day // DAYS_PER_YEAR) + 1
+
 # ---- 资源再生速率（每 tick）。0 表示不可再生 ----
 REGEN_RATE = {
     "water": 3.000,
@@ -92,14 +118,19 @@ class Simulation:
 
     # ---- 1. 自然与生命模拟（文档 10 章「自然与生命模拟器」）----
     def metabolize(self) -> None:
+        # 季节影响代谢速率
+        si = season_index(self.world.day)
+        hunger_mult = SEASON_HUNGER_MULT[si]
+        thirst_mult = SEASON_THIRST_MULT[si]
+
         for pid in sorted(self.world.people):
             p = self.world.people[pid]
             if not p.alive:
                 continue
             resting = p.action is not None and p.action.action.NAME == "rest"
 
-            p.hunger = min(BODY_MAX, p.hunger + HUNGER_RATE)
-            p.thirst = min(BODY_MAX, p.thirst + THIRST_RATE)
+            p.hunger = min(BODY_MAX, p.hunger + HUNGER_RATE * hunger_mult)
+            p.thirst = min(BODY_MAX, p.thirst + THIRST_RATE * thirst_mult)
             if not resting:
                 p.fatigue = min(BODY_MAX, p.fatigue + FATIGUE_RATE)
 
@@ -187,6 +218,8 @@ class Simulation:
     # ---- 2. 资源再生与物品生命周期 ----
     def regenerate(self) -> None:
         t = self.world.terrain
+        # 季节影响生长速度
+        season_mult = SEASON_GROWTH_MULT[season_index(self.world.day)]
         for kind, rate in REGEN_RATE.items():
             if rate <= 0:
                 continue
@@ -197,7 +230,7 @@ class Simulation:
             mask = cap > 1e-6
             if not mask.any():
                 continue
-            growth = rate * (1.0 - cur / np.maximum(cap, 1e-6))
+            growth = rate * season_mult * (1.0 - cur / np.maximum(cap, 1e-6))
             np.clip(growth, 0.0, None, out=growth)
             cur[mask] += growth[mask]
             np.minimum(cur, cap, out=cur)
