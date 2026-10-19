@@ -463,3 +463,80 @@ class Wait(Action):
 
     def complete(self, world: World, person: Person) -> Outcome:
         return Outcome(True, "等待结束")
+
+
+@register
+@dataclass
+class Plant(Action):
+    """种地：把种子种下去，慢慢长出食物。"""
+    NAME = "plant"
+    LABEL = "种植"
+
+    pos: tuple[int, int] = (0, 0)
+
+    def describe(self) -> str:
+        return f"在 {tuple(self.pos)} 种下种子"
+
+    def check(self, world: World, person: Person) -> Verdict:
+        self.pos = (int(self.pos[0]), int(self.pos[1]))
+        if not world.terrain.in_bounds(*self.pos):
+            return Verdict.deny("超出地图范围", ["in_bounds"])
+        if chebyshev(person.pos, self.pos) > 1:
+            return Verdict.deny("离得太远", ["distance"])
+        x, y = self.pos
+        if world.terrain.farm[y, x] > 5:
+            return Verdict.deny("这里已经种过了", ["already_planted"])
+        if person.health < 20:
+            return Verdict.deny("过于虚弱，无法种地", ["health"])
+        return Verdict.accept("可以种地")
+
+    def duration(self, world: World, person: Person) -> int:
+        return 4
+
+    def complete(self, world: World, person: Person) -> Outcome:
+        x, y = self.pos
+        world.terrain.farm[y, x] = 10.0  # 刚种下，10%
+        world.terrain.farmer[y, x] = person.pid
+        memory_of(world, person, "action", f"在 {self.pos} 种下了种子", importance=0.4)
+        return Outcome(True, f"{person.name} 在 {self.pos} 种下了种子")
+
+
+@register
+@dataclass
+class Harvest(Action):
+    """收获：把成熟的庄稼收回来。"""
+    NAME = "harvest"
+    LABEL = "收获"
+
+    pos: tuple[int, int] = (0, 0)
+
+    def describe(self) -> str:
+        return f"在 {tuple(self.pos)} 收获庄稼"
+
+    def check(self, world: World, person: Person) -> Verdict:
+        self.pos = (int(self.pos[0]), int(self.pos[1]))
+        if not world.terrain.in_bounds(*self.pos):
+            return Verdict.deny("超出地图范围", ["in_bounds"])
+        if chebyshev(person.pos, self.pos) > 1:
+            return Verdict.deny("离得太远", ["distance"])
+        x, y = self.pos
+        if world.terrain.farm[y, x] < 60:
+            return Verdict.deny("庄稼还没成熟", ["not_ready"])
+        if len(person.inventory) >= INVENTORY_LIMIT:
+            return Verdict.deny("随身物品已满", ["inventory_space"])
+        return Verdict.accept("可以收获")
+
+    def duration(self, world: World, person: Person) -> int:
+        return 3
+
+    def complete(self, world: World, person: Person) -> Outcome:
+        x, y = self.pos
+        growth = world.terrain.farm[y, x]
+        qty = max(2, int(growth / 10))
+        item = world.spawn_item("berry", holder=person.pid, qty=qty,
+                                created_by=person.pid)
+        # 收完地就荒了
+        world.terrain.farm[y, x] = 0.0
+        world.terrain.farmer[y, x] = -1
+        memory_of(world, person, "action", f"在 {self.pos} 收获了 {qty} 份粮食", importance=0.5)
+        return Outcome(True, f"{person.name} 收获了 {qty} 份粮食")

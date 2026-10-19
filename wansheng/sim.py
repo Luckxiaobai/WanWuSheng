@@ -378,6 +378,22 @@ class Simulation:
             cur[mask] += growth[mask]
             np.minimum(cur, cap, out=cur)
 
+        # 农田生长：春夏秋冬不同速度
+        si = season_index(self.world.day)
+        farm_growth_rate = (0.5, 0.3, 0.1, 0.0)  # 春最快，冬天不长
+        growth_rate = farm_growth_rate[si]
+        if growth_rate > 0:
+            farm = self.world.terrain.farm
+            mask = (farm > 0) & (farm < 100)
+            if mask.any():
+                farm[mask] = np.minimum(100, farm[mask] + growth_rate)
+        # 冬天农田会冻死
+        elif si == 3:
+            farm = self.world.terrain.farm
+            mask = farm > 0
+            if mask.any():
+                farm[mask] = np.maximum(0, farm[mask] - 0.5)
+
     def decay_items(self) -> None:
         w = self.world
         for iid in sorted(w.items):

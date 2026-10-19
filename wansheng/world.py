@@ -101,6 +101,10 @@ class Terrain:
         self.biome = np.zeros((height, width), dtype=np.int8)
         self.capacity: dict[str, np.ndarray] = {}
         self.resource: dict[str, np.ndarray] = {}
+        # 农田：0~100，表示这块地的作物生长程度
+        self.farm: np.ndarray = None
+        # 农民：这块地是谁种的（-1 表示没人种）
+        self.farmer: np.ndarray = None
 
     # ---- 查询 ----
     def in_bounds(self, x: int, y: int) -> bool:
@@ -244,6 +248,10 @@ class Terrain:
         for kind, cap in t.capacity.items():
             ratio = np.array([[res_rng.uniform(0.7, 1.0) for _ in range(w)] for _ in range(h)], dtype=np.float32)
             t.resource[kind] = (cap * ratio).astype(np.float32)
+
+        # 农田和农民初始化
+        t.farm = np.zeros((h, w), dtype=np.float32)
+        t.farmer = np.full((h, w), -1.0, dtype=np.float32)
         return t
 
     # ---- 存档 ----
@@ -255,6 +263,8 @@ class Terrain:
             arrays[f"capacity__{k}"] = v
         for k, v in self.resource.items():
             arrays[f"resource__{k}"] = v
+        arrays["farm"] = self.farm
+        arrays["farmer"] = self.farmer
         # 硬性断言：地形场只允许 float32 / int8。
         # 一旦某条公式悄悄提升成 float64，读档时会被压回 float32 而产生误差，
         # 让存档往返「看起来一致」但读档续跑分岔。这里提前炸掉，比事后排查便宜得多。
@@ -275,6 +285,10 @@ class Terrain:
                 t.capacity[key.split("__", 1)[1]] = arr.astype(np.float32)
             elif key.startswith("resource__"):
                 t.resource[key.split("__", 1)[1]] = arr.astype(np.float32)
+        if "farm" in arrays:
+            t.farm = arrays["farm"].astype(np.float32)
+        if "farmer" in arrays:
+            t.farmer = arrays["farmer"].astype(np.int32)
         return t
 
 
