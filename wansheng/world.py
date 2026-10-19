@@ -589,8 +589,13 @@ def populate(world: World, count: Optional[int] = None) -> list[Person]:
             fatigue=float(rng.uniform(5, 30)),
             model_id="scripted",
         )
-        # traits 刻意保持为空：性格不是预设的，而是随后从经历中长出来的。
-        # 采集会提升 curious，交谈会提升 sociable，制作会提升 craft_skill。
+        # 性格初始值：出生就有差异，随后也会从经历中继续变化
+        # （参考实现：curiosity/caution/kindness/sociability/craft 五个维度，8~96随机）
+        p.traits["curious"] = rng.uniform(0.2, 0.8)
+        p.traits["sociable"] = rng.uniform(0.2, 0.8)
+        p.traits["craft_skill"] = rng.uniform(0.2, 0.8)
+        p.traits["cautious"] = rng.uniform(0.2, 0.8)
+        p.traits["kindness"] = rng.uniform(0.2, 0.8)
         for key in INNATE_CONCEPTS:
             world.add_knowledge(p, key, source="innate")
         world.people[pid] = p

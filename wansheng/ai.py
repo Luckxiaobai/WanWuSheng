@@ -494,8 +494,10 @@ class ScriptedBrain:
             return Intent(text=f"想试着做一个「{design['name']}」", action=MakeDesign(design=design),
                           goal_kind="invent", goal_text="造出别人没做过的东西")
 
-        # 8. 探索
-        if len(view.known_tiles) < 400:
+        # 8. 探索（好奇心高的人探索意愿更强，门槛更低）
+        curious = view.trait("curious", 0.5)
+        explore_threshold = 400 - int(curious * 200)  # 好奇心高的人300地块就想探索
+        if len(view.known_tiles) < explore_threshold:
             return Intent(text="去没看过的地方看看", action=self._explore(view, width),
                           goal_kind="explore", goal_text="探索周围")
 

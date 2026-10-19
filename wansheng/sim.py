@@ -273,6 +273,21 @@ class Simulation:
         from .model import INNATE_CONCEPTS
         for key in INNATE_CONCEPTS:
             w.add_knowledge(baby, key, source="innate")
+
+        # 性格遗传：父母性格的平均加一点随机抖动（抄自参考实现）
+        def _inherit_trait(key: str) -> float:
+            mom_val = mother.traits.get(key, 0.5)
+            dad_val = father.traits.get(key, 0.5) if father else 0.5
+            base = (mom_val + dad_val) / 2.0
+            jitter = w.rng("baby_trait").uniform(-0.15, 0.15)
+            return min(1.0, max(0.1, base + jitter))
+
+        baby.traits["curious"] = _inherit_trait("curious")
+        baby.traits["sociable"] = _inherit_trait("sociable")
+        baby.traits["craft_skill"] = _inherit_trait("craft_skill")
+        baby.traits["cautious"] = _inherit_trait("cautious")
+        baby.traits["kindness"] = _inherit_trait("kindness")
+
         w.people[pid] = baby
         observe_surroundings(w, baby)
 
