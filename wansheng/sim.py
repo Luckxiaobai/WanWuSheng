@@ -103,6 +103,7 @@ class Simulation:
         self.settle_deaths()
         self.reproduce()
         self._parent_teach_kids()
+        self._detect_settlements()
         self.regenerate()
         self.decay_items()
         self.advance_actions()
@@ -284,6 +285,62 @@ class Simulation:
                                 actors=[p.pid, partner.pid], pos=p.pos, importance=0.7)
 
         return newborns
+
+    def _detect_settlements(self) -> None:
+        """检测聚落：人聚集多了就形成村庄（抄自参考实现）。"""
+        w = self.world
+        # 每 180 天（两年）检查一次
+        if w.day % 180 != 0:
+            return
+        # 找聚集的人
+        living = [p for p in w.people.values() if p.alive]
+        if len(living) < 3:
+            return
+        # 简单聚类：找中心
+        for p in living:
+            # 附近5格内有没有至少3个人
+            nearby = [q for q in living
+                      if abs(p.pos[0] - q.pos[0]) + abs(p.pos[1] - q.pos[1]) <= 5]
+            if len(nearby) < 3:
+                continue
+            # 算中心
+            cx = sum(q.pos[0] for q in nearby) // len(nearby)
+            cy = sum(q.pos[1] for q in nearby) // len(nearby)
+            # 离已有聚落超过7格才新建
+            if any(abs(s["x"] - cx) + abs(s["y"] - cy) <= 7 for s in w.settlements):
+                continue
+            # 最年长的人当创始人
+            founder = sorted(nearby, key=lambda x: -x.age_years)[0]
+            # 地形特征命名
+            base = "草甸"
+            if w.terrain.in_bounds(cx, cy):
+                biome = w.terrain.biome[cy, cx]
+                if biome == 1:  # 水
+                    base = "河湾"
+                elif biome == 2:  # 森林
+                    base = "林缘"
+                elif biome == 3:  # 山
+                    base = "石坡"
+            name = f"{founder.name}{base}"
+            # 重名处理
+            taken = {s["name"] for s in w.settlements}
+            if name in taken:
+                name = f"上{name}"
+            if name in taken:
+                name = f"外{base}{len(w.settlements) + 1}"
+            w.settlements.append({
+                "id": f"s{len(w.settlements) + 1}",
+                "name": name,
+                "x": cx,
+                "y": cy,
+                "year": w.year,
+                "founder_id": founder.pid,
+            })
+            w.add_event("settle", f"人们开始长期留在同一处，这里被叫做{name}",
+                        actors=[founder.pid], pos=(cx, cy), importance=0.8)
+            from .world import memory_of
+            memory_of(w, founder, "social", f"{name}是大家留下来的地方",
+                      importance=0.8, tags={"settled": name})
 
     def _parent_teach_kids(self) -> None:
         """孩子从小跟着父母学知识（抄自参考实现）。"""

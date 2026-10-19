@@ -316,6 +316,8 @@ class World:
         self.archive: list[dict] = []
         # 技术起源：谁第一个发明了什么知识
         self.tech_origins: dict[str, dict] = {}
+        # 聚落：人聚集多了形成的村庄
+        self.settlements: list[dict] = []
         # AI 宣称记录：只用于审计与展示，永远不能反过来改变世界状态。
         self.claims: list[dict] = []
         self.stats: dict[str, int] = {
