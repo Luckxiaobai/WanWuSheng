@@ -228,6 +228,20 @@ class KnowledgeEntry:
 
 
 @dataclass
+class Relationship:
+    """两人之间的社会关系。只在实际互动后才创建，不因距离接近自动生成。
+
+    V1 只实现 familiar 和 trust 两个维度，affection 预留但暂不参与决策。
+    """
+    familiar: float = 0.0       # 熟悉度 0-1，见面互动越多越高
+    trust: float = 0.5          # 信任度 0-1，默认中性 0.5
+    affection: float = 0.0       # 好感度 -1 到 +1，V1 预留暂不使用
+    coop_count: int = 0         # 合作次数（一起传授、互相帮助等）
+    first_met_tick: int = 0     # 第一次有效互动的时间
+    last_interact_tick: int = 0  # 最近一次互动时间
+
+
+@dataclass
 class Belief:
     """信念：来自他人的断言。与 KnowledgeEntry 严格分开。
 
@@ -396,6 +410,8 @@ class Person:
     beliefs: dict[str, Belief] = field(default_factory=dict)
     # 「我确认过这个人已经掌握什么」。只能通过实际交谈得知，不是全知（文档 3.2）。
     social_map: dict[int, list[str]] = field(default_factory=dict)
+    # 社会关系：只记录实际互动过的人，key 是对方 pid
+    relationships: dict[int, Relationship] = field(default_factory=dict)
     memories: list[Memory] = field(default_factory=list)
     known_tiles: dict[int, TileMemory] = field(default_factory=dict)
 

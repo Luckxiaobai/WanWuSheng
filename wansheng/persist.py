@@ -36,7 +36,7 @@ from . import actions_social as _as    # noqa: F401
 from .actions import REGISTRY
 from .config import WorldConfig
 from .model import (
-    ActionState, Belief, Event, Goal, Item, KnowledgeEntry, Memory, Person, TileMemory,
+    ActionState, Belief, Event, Goal, Item, KnowledgeEntry, Memory, Person, Relationship, TileMemory,
 )
 from .rng import Rng
 from .world import Terrain, World
@@ -53,7 +53,7 @@ def register_type(cls: type) -> type:
     return cls
 
 
-for _cls in (Person, Item, Memory, Belief, KnowledgeEntry, TileMemory, Goal, Event, ActionState):
+for _cls in (Person, Item, Memory, Belief, KnowledgeEntry, Relationship, TileMemory, Goal, Event, ActionState):
     register_type(_cls)
 for _cls in REGISTRY.values():
     register_type(_cls)

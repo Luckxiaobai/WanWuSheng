@@ -140,6 +140,8 @@ class PersonView:
     trail: tuple[int, ...] = ()
     # 亲自站过的地块。搜索（例如找水）时只朝没去过的地方走。
     visited: frozenset[int] = frozenset()
+    # 我对附近每个人的信任度。只有实际互动过的人才有记录，默认中性0.5
+    trust_of_others: tuple[tuple[int, float], ...] = ()
 
     def trait(self, name: str, default: float = 0.0) -> float:
         for k, v in self.traits:
@@ -194,6 +196,8 @@ def build_view(world: World, person: Person, last_result: Optional[str] = None) 
         nearby_people=tuple(nearby[:6]),
         known_of_others=tuple((pid, tuple(sorted(keys)))
                               for pid, keys in sorted(person.social_map.items())),
+        trust_of_others=tuple((pid, round(rel.trust, 2))
+                              for pid, rel in sorted(person.relationships.items())),
         goal_kind=person.goal.kind if person.goal else None,
         goal_text=person.goal.text if person.goal else None,
         last_result=last_result,
@@ -427,6 +431,9 @@ class ScriptedBrain:
                           goal_kind="survive", goal_text="恢复体力")
 
         # 4. 传授：遇到不会某项知识的人，就教他（知识传播需要实际路径）
+        # 优先教信任度高的人（社会关系系统 V1）
+        trust_map = {pid: trust for pid, trust in view.trust_of_others}
+        candidates: list[tuple[float, int, str, list[str]]] = []
         for pid, name, dist in view.nearby_people:
             if dist > 2:
                 continue
@@ -439,10 +446,18 @@ class ScriptedBrain:
             teachable = [k for k in view.known_concepts
                          if k in CONCEPTS and k not in INNATE_CONCEPTS and k not in already]
             if teachable:
-                key = sorted(teachable)[-1]
-                return Intent(text=f"把「{CONCEPTS[key].label}」告诉{name}",
-                              action=Teach(target=pid, key=key),
-                              goal_kind="teach", goal_text="把知识传给其他人")
+                trust = trust_map.get(pid, 0.5)  # 没见过的人默认中性0.5
+                candidates.append((trust, pid, name, teachable))
+        if candidates:
+            # 按信任度从高到低排序，优先教最信任的人
+            candidates.sort(key=lambda x: -x[0])
+            _, pid, name, teachable = candidates[0]
+            key = sorted(teachable)[-1]
+            trust = trust_map.get(pid, 0.5)
+            trust_note = "（老朋友）" if trust > 0.6 else ""
+            return Intent(text=f"把「{CONCEPTS[key].label}」告诉{name}{trust_note}",
+                          action=Teach(target=pid, key=key),
+                          goal_kind="teach", goal_text="把知识传给其他人")
 
         # 5. 制造：材料齐备且已解锁配方
         craftable = self._pick_craft(view)

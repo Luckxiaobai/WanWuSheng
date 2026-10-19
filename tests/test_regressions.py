@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from wansheng import actions_basic, actions_craft, actions_social  # noqa: F401,E402
-from wansheng.actions import safe_action  # noqa: E402
+from wansheng.actions import safe_action, start_action  # noqa: E402
 from wansheng.ai import build_view, ClaimingBrain, ScriptedBrain, apply_claims, Intent  # noqa: E402
 from wansheng.config import WorldConfig  # noqa: E402
 from wansheng.model import (  # noqa: E402
@@ -577,6 +577,106 @@ class InventionPathIsReachable(unittest.TestCase):
         item = designed[0]
         self.assertEqual(item.props.get("use"), "strike")
         self.assertGreater(len(world.items), before)
+
+
+# =====================================================================
+# 社会关系系统 V1：关系创建、更新、数值边界、信任度影响决策
+# =====================================================================
+from wansheng.model import Relationship  # noqa: E402
+
+
+class SocialRelationshipsWork(unittest.TestCase):
+    """社会关系系统：V1 核心行为验证。"""
+
+    def _make_two_people_touching(self):
+        cfg = WorldConfig(seed=42, width=24, height=24, people=2)
+        world = create_world(cfg)
+        p1 = world.living()[0]
+        p2 = world.living()[1]
+        # 把两个人放到相邻位置
+        p1.pos = (10, 10)
+        p2.pos = (10, 11)
+        return world, p1, p2
+
+    def test_talk_creates_relationship(self):
+        """第一次交谈后，双方都应该建立关系记录。"""
+        world, p1, p2 = self._make_two_people_touching()
+        self.assertNotIn(p2.pid, p1.relationships)
+        self.assertNotIn(p1.pid, p2.relationships)
+
+        from wansheng.actions_social import Talk
+        talk = Talk(target=p2.pid, text="你好")
+        talk.check(world, p1)
+        talk.complete(world, p1)
+
+        self.assertIn(p2.pid, p1.relationships)
+        self.assertIn(p1.pid, p2.relationships)
+        self.assertGreater(p1.relationships[p2.pid].familiar, 0.0)
+
+    def test_teach_success_increases_trust(self):
+        """成功传授知识后，双方信任度都应该上升。"""
+        world, p1, p2 = self._make_two_people_touching()
+        # 先让两人认识
+        from wansheng.actions_social import Talk, Teach
+        talk = Talk(target=p2.pid, text="")
+        talk.check(world, p1)
+        talk.complete(world, p1)
+        trust_before = p1.relationships[p2.pid].trust
+
+        # p1 学会某个知识，然后教给 p2
+        world.add_knowledge(p1, "concept:flint", source="experiment")
+        teach = Teach(target=p2.pid, key="concept:flint")
+        teach.check(world, p1)
+        teach.complete(world, p1)
+
+        trust_after = p1.relationships[p2.pid].trust
+        self.assertGreater(trust_after, trust_before, "成功传授后信任度应该上升")
+
+    def test_relationship_values_stay_in_range(self):
+        """关系数值不能超出规定范围。"""
+        world, p1, p2 = self._make_two_people_touching()
+        from wansheng.actions_social import Talk
+        # 连续交谈很多次
+        for _ in range(50):
+            talk = Talk(target=p2.pid, text="")
+            talk.check(world, p1)
+            talk.complete(world, p1)
+            p1.pos = (10, 10)
+            p2.pos = (10, 11)
+
+        rel = p1.relationships[p2.pid]
+        self.assertLessEqual(rel.familiar, 1.0)
+        self.assertGreaterEqual(rel.familiar, 0.0)
+        self.assertLessEqual(rel.trust, 1.0)
+        self.assertGreaterEqual(rel.trust, 0.0)
+
+    def test_relationship_saves_and_loads(self):
+        """关系数据应该能正确存档和读档。"""
+        world, p1, p2 = self._make_two_people_touching()
+        from wansheng.actions_social import Talk
+        talk = Talk(target=p2.pid, text="")
+        talk.check(world, p1)
+        talk.complete(world, p1)
+
+        path = save_world(world, "runs/_test_rel.save.zip")
+        restored = load_world(path)
+
+        r1 = restored.people[p1.pid]
+        self.assertIn(p2.pid, r1.relationships)
+        self.assertGreater(r1.relationships[p2.pid].familiar, 0.0)
+
+    def test_view_exposes_trust(self):
+        """PersonView 应该暴露对其他人的信任度。"""
+        world, p1, p2 = self._make_two_people_touching()
+        from wansheng.actions_social import Talk
+        talk = Talk(target=p2.pid, text="")
+        talk.check(world, p1)
+        talk.complete(world, p1)
+
+        view = build_view(world, p1)
+        trust_map = {pid: t for pid, t in view.trust_of_others}
+        self.assertIn(p2.pid, trust_map)
+        self.assertGreater(trust_map[p2.pid], 0.0)
 
     def test_system_prompt_tells_the_model_about_designs(self):
         from wansheng.ai import SYSTEM_PROMPT

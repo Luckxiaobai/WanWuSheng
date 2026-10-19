@@ -17,7 +17,7 @@ from typing import Optional
 
 from .actions import Action, Outcome, Verdict, register
 from .actions_basic import chebyshev
-from .model import CLAIM_TEXT_LIMIT, CONCEPTS, Belief, Person
+from .model import CLAIM_TEXT_LIMIT, CONCEPTS, Belief, Person, Relationship
 from .world import World, memory_of
 
 # 听者能自己判断真假的距离：看得见就能识破（文档 3.2「只能通过实际途径获取信息」）
@@ -29,6 +29,28 @@ def _find_item_by_kind(world: World, person: Person, kind: str):
         if it.kind == kind:
             return it
     return None
+
+
+def _update_relationship(world: World, person: Person, other: Person,
+                         familiar_delta: float = 0.0, trust_delta: float = 0.0,
+                         coop: bool = False) -> None:
+    """集中管理关系更新。所有关系变化都走这里，确保数值不越界、不重复结算。"""
+    rel = person.relationships.get(other.pid)
+    if rel is None:
+        # 第一次有效互动，创建关系记录
+        rel = Relationship(
+            familiar=0.1,
+            trust=0.5,
+            first_met_tick=world.tick,
+            last_interact_tick=world.tick,
+        )
+        person.relationships[other.pid] = rel
+    else:
+        rel.familiar = min(1.0, max(0.0, rel.familiar + familiar_delta))
+        rel.trust = min(1.0, max(0.0, rel.trust + trust_delta))
+        rel.last_interact_tick = world.tick
+    if coop:
+        rel.coop_count += 1
 
 
 @register
@@ -114,6 +136,9 @@ class Talk(Action):
         for pid in (person.pid, other.pid):
             p = world.people[pid]
             p.traits["sociable"] = min(1.0, p.traits.get("sociable", 0.0) + 0.003)
+        # 更新关系：交谈增加熟悉度
+        _update_relationship(world, person, other, familiar_delta=0.05)
+        _update_relationship(world, other, person, familiar_delta=0.05)
         return Outcome(True, f"{person.name} 与 {other.name} 交谈", log=log)
 
 
@@ -189,4 +214,7 @@ class Teach(Action):
         memory_of(world, person, "social", f"我把「{label}」教给了{other.name}", importance=0.55)
         memory_of(world, other, "social", f"{person.name} 教会了我「{label}」", importance=0.7,
                   tags={"learned": self.key})
+        # 更新关系：成功传授增加双方信任度（教的人觉得对方好学，学的人觉得对方可靠）
+        _update_relationship(world, person, other, familiar_delta=0.05, trust_delta=0.05, coop=True)
+        _update_relationship(world, other, person, familiar_delta=0.05, trust_delta=0.10, coop=True)
         return Outcome(True, f"{other.name} 学会了「{label}」", log=[f"传播成功率 {chance:.0%}"])
