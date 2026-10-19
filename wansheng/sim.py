@@ -93,6 +93,27 @@ class Simulation:
     def brain_for(self, person: Person) -> Brain | None:
         return self.brains.get(person.model_id) or self.brains.get("default")
 
+    def _note_adulthood(self) -> None:
+        """孩子16岁成年时记录（抄自参考实现）。"""
+        w = self.world
+        for p in w.living():
+            if p.age_years >= 16 and not p.traits.get("adult_noted"):
+                p.traits["adult_noted"] = True
+                w.add_chronicle("grow", f"{p.name}十六岁了，开始自己决定要做什么", important=False)
+                from .world import memory_of
+                memory_of(w, p, "social", "我不再只是跟着大人走", importance=0.5)
+
+    def _year_summary(self) -> None:
+        """每年结束时记录年度总结（抄自参考实现）。"""
+        w = self.world
+        if w.day % 360 != 0 or w.day == 0:
+            return
+        year = int(w.day // 360)
+        n = len(w.living())
+        plant = len([p for p in w.living() if "plant" in p.knowledge])
+        settle_names = "、".join(s["name"] for s in w.settlements) if w.settlements else "还没有稳定的聚落"
+        w.add_chronicle("year", f"第 {year} 年结束。活着的人有 {n}。懂得种植的有 {plant} 人。{settle_names}", important=True)
+
     def tick(self) -> None:
         w = self.world
         w.tick += 1
@@ -103,7 +124,9 @@ class Simulation:
         self.settle_deaths()
         self.reproduce()
         self._parent_teach_kids()
+        self._note_adulthood()
         self._detect_settlements()
+        self._year_summary()
         self.regenerate()
         self.decay_items()
         self.advance_actions()
