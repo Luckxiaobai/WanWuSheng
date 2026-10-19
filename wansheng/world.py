@@ -314,6 +314,8 @@ class World:
         self.events: list[Event] = []
         # 死者档案：人死后留下生平记录，世界有历史感
         self.archive: list[dict] = []
+        # 技术起源：谁第一个发明了什么知识
+        self.tech_origins: dict[str, dict] = {}
         # AI 宣称记录：只用于审计与展示，永远不能反过来改变世界状态。
         self.claims: list[dict] = []
         self.stats: dict[str, int] = {
@@ -352,6 +354,15 @@ class World:
         person.knowledge[key] = KnowledgeEntry(
             key=key, label=label, source=source, tick=self.tick, confidence=confidence,
         )
+        # 记录技术起源：谁第一个发明了这个知识
+        if key not in self.tech_origins and source != "innate":
+            self.tech_origins[key] = {
+                "key": key,
+                "label": label,
+                "by_pid": person.pid,
+                "by_name": person.name,
+                "tick": self.tick,
+            }
         return True
 
     # ---- 物品 ----

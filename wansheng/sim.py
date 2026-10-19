@@ -102,6 +102,7 @@ class Simulation:
         self.metabolize()
         self.settle_deaths()
         self.reproduce()
+        self._parent_teach_kids()
         self.regenerate()
         self.decay_items()
         self.advance_actions()
@@ -283,6 +284,40 @@ class Simulation:
                                 actors=[p.pid, partner.pid], pos=p.pos, importance=0.7)
 
         return newborns
+
+    def _parent_teach_kids(self) -> None:
+        """孩子从小跟着父母学知识（抄自参考实现）。"""
+        w = self.world
+        # 每 90 天（一季）学一次
+        if w.tick % (90 * w.cfg.ticks_per_day) != 0:
+            return
+        for kid in w.living():
+            # 6~16 岁的孩子才学
+            if kid.age_years < 6 or kid.age_years >= 16:
+                continue
+            # 找父母
+            parent = None
+            if kid.mother_id and kid.mother_id in w.people:
+                p = w.people[kid.mother_id]
+                if p.alive:
+                    parent = p
+            if parent is None and kid.father_id and kid.father_id in w.people:
+                p = w.people[kid.father_id]
+                if p.alive:
+                    parent = p
+            if parent is None:
+                continue
+            # 从父母那里随机学一个他会但孩子不会的知识
+            parent_knowledge = set(parent.knowledge.keys())
+            kid_knowledge = set(kid.knowledge.keys())
+            missing = parent_knowledge - kid_knowledge
+            if not missing:
+                continue
+            key = sorted(missing)[0]
+            w.add_knowledge(kid, key, source=f"from_parent:{parent.pid}")
+            from .world import memory_of
+            memory_of(w, kid, "social", f"{parent.name}教会了我{parent.knowledge[key].label}",
+                      importance=0.6, tags={"learned": key})
 
     def _give_birth(self, mother: Person) -> Person:
         """生产：创建一个新的婴儿。"""
