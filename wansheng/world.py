@@ -324,6 +324,9 @@ class World:
         self.player_id: Optional[int] = None
         # AI 宣称记录：只用于审计与展示，永远不能反过来改变世界状态。
         self.claims: list[dict] = []
+        # 每日资源统计（诊断用，不进指纹也不进存档，仅帮助判断承载力）。
+        # 每天结束时追加一条快照，见 sim._record_daily_resource()。
+        self.daily_resources: list[dict] = []
         self.stats: dict[str, int] = {
             "ai_calls": 0, "actions_started": 0, "actions_rejected": 0,
             "actions_partial": 0, "claims_made": 0, "claims_rejected": 0,
@@ -411,6 +414,18 @@ class World:
         for it in self.held_items(person):
             d = it.definition
             if d.tool_role == role and (d.durability <= 0 or it.durability > 0):
+                return it
+        return None
+
+    def find_item(self, person: Person, kind: str) -> Optional[Item]:
+        """在人物随身物品里找指定 kind 的物品（按堆返回第一件）。
+
+        原型曾有一个 BuildShelter 行动调用 self.find_item(...)，
+        但 World 从没有这个方法，一执行就 AttributeError。补上它，
+        与 find_tool 一致：返回 None 表示没有。
+        """
+        for it in self.held_items(person):
+            if it.kind == kind:
                 return it
         return None
 

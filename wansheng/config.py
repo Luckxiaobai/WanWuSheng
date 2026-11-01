@@ -29,6 +29,29 @@ ENVIRONMENTS: dict[str, dict] = {
 }
 
 
+# =====================================================================
+# 季节系统（360 天一年，90 天一季）
+# =====================================================================
+# 放在 config.py 而不是 sim.py，因为 ai.py（决策层）和 sim.py（模拟层）都要用；
+# 放这里能避免 ai ↔ sim 的循环导入。
+DAYS_PER_YEAR = 360
+SEASON_LEN = 90
+SEASON_NAMES = ("春", "夏", "秋", "冬")
+
+
+def season_index(day: float) -> int:
+    """根据天数返回季节索引：0=春, 1=夏, 2=秋, 3=冬。"""
+    return int((day % DAYS_PER_YEAR) // SEASON_LEN)
+
+
+def season_name(day: float) -> str:
+    return SEASON_NAMES[season_index(day)]
+
+
+def year_of(day: float) -> int:
+    return int(day // DAYS_PER_YEAR) + 1
+
+
 @dataclass
 class WorldConfig:
     """世界创建的初始条件。全部进入存档，读档后必须完全一致。"""

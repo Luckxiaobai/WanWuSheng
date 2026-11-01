@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>万物生</title>
+<style>
+  :root {
+    --bg: #14110e;
+    --surface: #221c17;
+    --raised: #2c241d;
+    --fg: #f3ecdf;
+    --muted: #a89880;
+    --line: #3d342b;
+    --accent: #d4654a;
+    --ink: #1c1612;
+    --water: #3e646c;
+    --beach: #8a7a5c;
+    --meadow: #6d8a58;
+    --forest: #3f5c45;
+    --hill: #8a7d6c;
+    --mountain: #6a604f;
+    --farm: #a08a52;
+    --hut: #6a5348;
+    --player: #e8b84b;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .serif { font-family: "Noto Serif SC", "Songti SC", "PMingLiU", serif; }
+  button { cursor: pointer; font-family: inherit; color: inherit; background: none; border: none; }
+  button:disabled { cursor: not-allowed; opacity: .45; }
+  ::selection { background: var(--raised); }
+  .muted { color: var(--muted); }
+
+  /* ===== 标题页 ===== */
+  #titleScreen { height: 100dvh; display: flex; flex-direction: column; overflow: auto; justify-content: center; }
+  #titleScreen .inner { max-width: 36rem; margin: auto; padding: 2rem; display: flex; flex-direction: column; gap: 2.2rem; }
+  #titleScreen .kicker { font-size: .8rem; letter-spacing: .25em; color: var(--muted); }
+  #titleScreen h1 { font-size: 3.2rem; font-weight: 500; line-height: 1.1; }
+  #titleScreen p { font-size: .95rem; line-height: 1.85; color: var(--muted); }
+  .btn { min-height: 2.75rem; border-radius: 10px; padding: .5rem 1.1rem;
+    border: 1px solid var(--line); background: transparent; color: var(--fg); font-size: .9rem; }
+  .btn:active:not(:disabled) { transform: scale(.98); }
+  .btn-primary { background: var(--accent); color: var(--ink); border-color: transparent; font-weight: 600; }
+  .btn-primary:hover:not(:disabled) { background: #e0785c; }
+  .input { min-height: 2.75rem; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--fg); padding: 0 .9rem; font-size: .9rem; outline: none; width: 100%; }
+  .input:focus { border-color: var(--accent); }
+
+  /* ===== 主界面 ===== */
+  #gameScreen { height: 100dvh; display: flex; flex-direction: column; }
+  header { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem;
+    border-bottom: 1px solid var(--line); padding: .5rem .8rem; }
+  header .titleblock { min-width: 0; }
+  header h1 { font-size: 1.25rem; font-weight: 500; line-height: 1.1; }
+  header .dateline { margin-top: 2px; font-size: .75rem; color: var(--muted); }
+  header .meta { font-size: .8rem; color: var(--muted); min-width: 0; }
+  header .meta .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: .4rem; vertical-align: middle; }
+  .speedrow { display: flex; gap: .25rem; width: 100%; }
+  .speedrow .seg { flex: 1; min-height: 2.6rem; border-radius: 8px; background: var(--surface); color: var(--muted); font-size: .85rem; }
+  .speedrow .seg.active { background: var(--fg); color: var(--ink); font-weight: 600; }
+
+  .main { flex: 1; min-height: 0; display: flex; }
+  .map-wrap { flex: 1; position: relative; min-width: 0; overflow: hidden; background: var(--bg); }
+  #mapCanvas { display: block; touch-action: none; cursor: grab; }
+  #mapCanvas.dragging { cursor: grabbing; }
+  .map-hint { position: absolute; left: .8rem; top: .8rem; max-width: 16rem;
+    font-size: .75rem; color: var(--muted); background: rgba(20,17,14,.8); border-radius: 8px; padding: .3rem .6rem; pointer-events: none; }
+  .map-foot { position: absolute; left: .8rem; bottom: .8rem; font-size: .75rem; color: var(--muted); pointer-events: none; }
+  .zoom-btns { position: absolute; right: .8rem; top: .8rem; display: flex; flex-direction: column; gap: .3rem; }
+  .zoom-btns button { width: 2.6rem; height: 2.6rem; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); font-size: 1.1rem; }
+
+  aside { width: 22rem; max-width: 44vw; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--line); }
+  .tabrow { flex-shrink: 0; display: flex; gap: .2rem; padding: .4rem .5rem; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .tab-btn { min-height: 2.6rem; padding: 0 .9rem; border-radius: 8px; color: var(--muted); font-size: .9rem; white-space: nowrap; flex: 1; }
+  .tab-btn.active { background: var(--fg); color: var(--ink); font-weight: 600; }
+  .panel-body { flex: 1; overflow-y: auto; padding: .9rem 1rem; }
+
+  .sec { margin-bottom: 1.5rem; }
+  .sec .sec-title { font-size: .72rem; letter-spacing: .08em; color: var(--muted); margin-bottom: .5rem; }
+  .sec p, .sec li { font-size: .85rem; line-height: 1.7; color: var(--muted); }
+  .sec ul { list-style: none; }
+  .name-heading { font-size: 1.5rem; font-weight: 500; line-height: 1.2; }
+  .person-card { border: 1px solid var(--line); border-radius: 10px; padding: .6rem .7rem; margin-bottom: .4rem; background: var(--bg); }
+  .person-card.sel { border-color: var(--accent); background: var(--raised); }
+  .person-card .top { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+  .person-card .nm { font-weight: 500; }
+  .person-card .role { font-size: .72rem; color: var(--muted); white-space: nowrap; }
+  .person-card .last { font-size: .78rem; color: var(--muted); margin-top: 2px; }
+  .chip { display: inline-block; border-radius: 999px; background: var(--raised); padding: .15rem .6rem; font-size: .75rem; }
+  .mem-card { background: var(--fg); color: var(--ink); border-radius: 8px; padding: .5rem .7rem; font-size: .82rem; margin-bottom: .4rem; line-height: 1.6; }
+  .meter { height: .375rem; border-radius: 999px; background: var(--bg); overflow: hidden; }
+  .meter > span { display: block; height: 100%; border-radius: inherit; background: var(--fg); }
+  .meter.warn > span { background: var(--accent); }
+  .meter-row { margin-bottom: .6rem; }
+  .meter-row .lbl { display: flex; justify-content: space-between; font-size: .75rem; color: var(--muted); margin-bottom: 3px; }
+  .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+  .stat-cell { background: var(--bg); border-radius: 10px; padding: .6rem .7rem; }
+  .stat-cell .k { font-size: .72rem; color: var(--muted); }
+  .stat-cell .v { font-size: 1.15rem; }
+  .pocket { background: var(--bg); border-radius: 8px; padding: .4rem .5rem; text-align: center; font-size: .78rem; }
+  .pocket .k { color: var(--muted); }
+  .chrono { border-top: 1px solid var(--line); padding-top: .7rem; margin-top: .7rem; }
+  .chrono .date { font-size: .7rem; color: var(--muted); }
+  .chrono .title { font-size: 1rem; font-weight: 500; margin: 2px 0; }
+  .chrono .detail { font-size: .82rem; color: var(--muted); line-height: 1.6; }
+
+  /* ===== 弹窗 ===== */
+  .overlay { position: fixed; inset: 0; z-index: 30; background: rgba(20,17,14,.85);
+    display: flex; align-items: center; justify-content: center; padding: 1rem; }
+  .modal { width: min(28rem, 100%); background: var(--surface); border: 1px solid var(--line);
+    border-radius: 16px; padding: 1.4rem; display: flex; flex-direction: column; gap: 1rem; }
+  .modal h2 { font-size: 1.1rem; font-weight: 500; }
+  .modal .field { display: flex; flex-direction: column; gap: .4rem; }
+  .modal .field label { font-size: .8rem; color: var(--muted); }
+  .modal .hint { font-size: .78rem; color: var(--muted); line-height: 1.7; }
+  .modal .row { display: flex; justify-content: flex-end; gap: .6rem; }
+  .badge { font-size: .7rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .badge.player { color: var(--player); border-color: var(--player); }
+</style>
+</head>
+<body>
+
+<!-- ============ 标题页 ============ -->
+<div id="titleScreen">
+  <div class="inner">
+    <div>
+      <div class="kicker">一个自己长出来的世界</div>
+      <h1 class="serif">万物生</h1>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:.7rem">
+      <p>没有写好的文明，也没有规定好的剧情。一开始只有土地、水、植物，和几个已经会思考的人。</p>
+      <p>他们自己找吃的、搭遮蔽、结伴、生孩子、发明工具。你不是神，不能命令他们。</p>
+      <p>你可以看着世界长大，也可以让一个 AI 成为他们中的一个生命，过完完整一生。</p>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:.8rem">
+      <button class="btn btn-primary" id="beginBtn">进入世界</button>
+      <button class="btn" id="configBtn">配置 AI 接口</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 主界面 ============ -->
+<div id="gameScreen" style="display:none">
+  <header>
+    <div class="titleblock">
+      <h1 class="serif">万物生</h1>
+      <div class="dateline" id="dateLabel">第 1 年 · 春 · 第 0 日</div>
+    </div>
+    <div class="meta" id="metaLine"></div>
+    <div style="display:flex;gap:.4rem;margin-left:auto">
+      <button class="btn" id="configBtn2" style="min-height:2.4rem;padding:0 .8rem">AI 接口</button>
+      <button class="btn" id="resetBtn" style="min-height:2.4rem;padding:0 .8rem">新世界</button>
+    </div>
+    <div class="speedrow">
+      <button class="seg active" data-speed="pause">暂停</button>
+      <button class="seg" data-speed="day">度日</button>
+      <button class="seg" data-speed="season">流转</button>
+      <button class="seg" data-speed="year">推演</button>
+    </div>
+  </header>
+
+  <div class="main">
+    <div class="map-wrap">
+      <canvas id="mapCanvas"></canvas>
+      <div class="map-hint" id="mapHint">拖动看土地</div>
+      <div class="zoom-btns">
+        <button id="zoomIn">+</button>
+        <button id="zoomOut">−</button>
+      </div>
+      <div class="map-foot">草地、河、林、坡。屋子和田出现之后，才算他们的。</div>
+    </div>
+    <aside>
+      <div class="tabrow">
+        <button class="tab-btn active" data-tab="life">一生</button>
+        <button class="tab-btn" data-tab="people">众人</button>
+        <button class="tab-btn" data-tab="scene">此刻</button>
+        <button class="tab-btn" data-tab="history">史记</button>
+        <button class="tab-btn" data-tab="world">世界</button>
+      </div>
+      <div class="panel-body" id="panelBody"></div>
+    </aside>
+  </div>
+</div>
+
+<!-- ============ AI 接口配置弹窗 ============ -->
+<div class="overlay" id="configModal" style="display:none">
+  <div class="modal">
+    <h2 class="serif">AI 接口</h2>
+    <p class="hint">给「玩家」这一生接一个真实的语言模型。不填则用本地模拟，不联网也能跑，但玩家只会保守地观察和休息。</p>
+    <div class="field">
+      <label>接口地址（OpenAI 兼容 base_url）</label>
+      <input class="input" id="baseUrl" placeholder="http://localhost:11434/v1">
+    </div>
+    <div class="field">
+      <label>模型名</label>
+      <input class="input" id="modelName" placeholder="qwen2.5 / gpt-4o-mini">
+    </div>
+    <div class="field">
+      <label>API Key（本地服务可留空）</label>
+      <input class="input" id="apiKey" type="password" placeholder="sk-...">
+    </div>
+    <div class="row">
+      <button class="btn" id="configCancel">取消</button>
+      <button class="btn btn-primary" id="configSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('mapCanvas');
+const ctx = canvas.getContext('2d');
+let latestState = null;
+let timer = null;
+let speed = 'pause';
+let tab = 'life';
+let selectedPid = null;
+
+// 摄像机（参考一：可拖拽 + 滚轮缩放）
+let cam = { x: 0, y: 0, zoom: 1, fitted: false };
+// 地图世界坐标系里的缩放步长
+const TILE = 10;
+
+const BIOME_COLORS = ['#3e646c', '#8a7a5c', '#6d8a58', '#3f5c45', '#8a7d6c', '#6a604f'];
+const BIOME_NAMES = ['河流', '河岸', '草地', '林地', '坡地', '山地'];
+const SEASONS = ['春', '夏', '秋', '冬'];
+
+async function fetchState() {
+  const r = await fetch('/api/state');
+  return await r.json();
+}
+async function step(days) {
+  for (let i = 0; i < days; i++) await fetch('/api/step', { method: 'POST' });
+  await refresh();
+}
+async function refresh() {
+  latestState = await fetchState();
+  render();
+}
+
+// ============ 地图 ============
+function worldSize() {
+  return { w: latestState.map_width, h: latestState.map_height };
+}
+
+function fitCamera() {
+  const rect = canvas.getBoundingClientRect();
+  const { w, h } = worldSize();
+  const zx = rect.width / (w * TILE);
+  const zy = rect.height / (h * TILE);
+  cam.zoom = Math.min(zx, zy);
+  cam.x = (rect.width - w * TILE * cam.zoom) / 2;
+  cam.y = (rect.height - h * TILE * cam.zoom) / 2;
+  cam.fitted = true;
+}
+
+function renderMap(state) {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (canvas.width !== Math.floor(rect.width * dpr) || canvas.height !== Math.floor(rect.height * dpr)) {
+    canvas.width = Math.floor(rect.width * dpr);
+    canvas.height = Math.floor(rect.height * dpr);
+    cam.fitted = false;
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, rect.width, rect.height);
+  if (!cam.fitted) fitCamera();
+
+  const { w, h } = worldSize();
+  const t = TILE * cam.zoom;
+  // 只画可见范围
+  const x0 = Math.max(0, Math.floor(-cam.x / t));
+  const y0 = Math.max(0, Math.floor(-cam.y / t));
+  const x1 = Math.min(w - 1, Math.ceil((rect.width - cam.x) / t));
+  const y1 = Math.min(h - 1, Math.ceil((rect.height - cam.y) / t));
+
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const b = state.biome[y * w + x];
+      ctx.fillStyle = BIOME_COLORS[b] || '#6d8a58';
+      ctx.fillRect(cam.x + x * t, cam.y + y * t, t + 0.5, t + 0.5);
+    }
+  }
+  // 房子
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (state.shelter[y * w + x] > 0) {
+        ctx.fillStyle = '#6a5348';
+        ctx.fillRect(cam.x + x * t, cam.y + y * t, t + 0.5, t + 0.5);
+      }
+    }
+  }
+  // 农田
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (state.farm[y * w + x] > 10) {
+        ctx.fillStyle = '#a08a52';
+        ctx.fillRect(cam.x + x * t, cam.y + y * t, t + 0.5, t + 0.5);
+      }
+    }
+  }
+  // 名字（缩放到一定程度才显示）
+  if (cam.zoom > 0.75) {
+    ctx.font = `${Math.max(9, t * 0.6)}px "Noto Sans SC"`;
+    ctx.fillStyle = '#f3ecdf';
+    ctx.textAlign = 'center';
+    for (const p of state.people) {
+      const cx = cam.x + p.pos[0] * t + t / 2;
+      const cy = cam.y + p.pos[1] * t - 3;
+      if (cx < -40 || cx > rect.width + 40 || cy < 0 || cy > rect.height) continue;
+      ctx.fillText(p.name, cx, cy);
+    }
+  }
+  // 居民
+  for (const p of state.people) {
+    const cx = cam.x + p.pos[0] * t + t / 2;
+    const cy = cam.y + p.pos[1] * t + t / 2;
+    if (p.is_player) {
+      ctx.fillStyle = '#e8b84b';
+      ctx.beginPath(); ctx.arc(cx, cy, t * 0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+    } else {
+      ctx.fillStyle = '#f3ecdf';
+      ctx.beginPath(); ctx.arc(cx, cy, t * 0.34, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+
+function screenToTile(px, py) {
+  const rect = canvas.getBoundingClientRect();
+  const t = TILE * cam.zoom;
+  return { x: Math.floor((px - rect.left - cam.x) / t), y: Math.floor((py - rect.top - cam.y) / t) };
+}
+
+function pick(px, py) {
+  const { w, h } = worldSize();
+  const tile = screenToTile(px, py);
+  if (tile.x < 0 || tile.y < 0 || tile.x >= w || tile.y >= h) { setHint('拖动看土地'); return null; }
+  const idx = tile.y * w + tile.x;
+  const b = BIOME_NAMES[latestState.biome[idx]] || '草地';
+  const shell = latestState.shelter[idx] > 1 ? ' · 屋子' : latestState.shelter[idx] > 0 ? ' · 棚' : '';
+  const farm = latestState.farm[idx] > 10 ? ' · 田' : '';
+  const here = latestState.people.filter(p => p.pos[0] === tile.x && p.pos[1] === tile.y);
+  const who = here.map(p => p.name).join('、');
+  setHint(`${b}${shell}${farm}${who ? ' · ' + who : ''}`);
+  return here;
+}
+function setHint(text) { document.getElementById('mapHint').textContent = text; }
+
+// ============ 面板 ============
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function section(title) {
+  const s = el('div', 'sec');
+  s.appendChild(el('div', 'sec-title', title));
+  return s;
+}
+function meter(label, value, warnWhenAbove) {
+  const v = Math.max(0, Math.min(100, value));
+  const row = el('div', 'meter-row');
+  const lbl = el('div', 'lbl');
+  lbl.appendChild(el('span', null, label));
+  lbl.appendChild(el('span', null, String(Math.round(value))));
+  row.appendChild(lbl);
+  const m = el('div', warnWhenAbove && value > warnWhenAbove ? 'meter warn' : 'meter');
+  const bar = el('span'); bar.style.width = v + '%';
+  m.appendChild(bar);
+  row.appendChild(m);
+  return row;
+}
+
+function renderPanel(state) {
+  const body = document.getElementById('panelBody');
+  body.innerHTML = '';
+  if (tab === 'life') renderLife(body, state);
+  else if (tab === 'people') renderPeople(body, state);
+  else if (tab === 'scene') renderScene(body, state);
+  else if (tab === 'history') renderHistory(body, state);
+  else renderWorld(body, state);
+}
+
+function renderLife(body, state) {
+  const p = state.player;
+  if (!p) { body.appendChild(el('p', null, '等待降临…')); return; }
+  if (!p.alive) {
+    const s = section('一生');
+    s.appendChild(el('div', 'name-heading serif', p.name));
+    s.appendChild(el('p', null, `这一世已经结束。死于${p.death_cause || '未知'}，${p.age} 岁。`));
+    body.appendChild(s);
+    const w = section('继续');
+    w.appendChild(el('p', null, '关系稳定、有吃的的时候，孩子才会来。你就是下一个出生的生命。'));
+    body.appendChild(w);
+    return;
+  }
+  const s = section('此生');
+  s.appendChild(el('div', 'name-heading serif', p.name));
+  s.appendChild(el('p', null, `${p.sex === '女' ? '女' : '男'} · ${Math.floor(p.age)} 岁 · ${p.goal}`));
+  body.appendChild(s);
+
+  const st = section('状态');
+  st.appendChild(meter('饱腹', 100 - p.hunger, 75));
+  st.appendChild(meter('解渴', 100 - p.thirst, 75));
+  st.appendChild(meter('体力', 100 - p.fatigue, 80));
+  st.appendChild(meter('体温', p.warmth, null));
+  st.appendChild(meter('健康', p.health, null));
+  body.appendChild(st);
+
+  const st2 = section('此刻');
+  st2.appendChild(el('p', null, `正在：${p.action}`));
+  st2.appendChild(el('p', null, `随身：${p.items.length ? p.items.join('、') : '(空手)'}`));
+  body.appendChild(st2);
+
+  if (p.traits) {
+    const tr = section('性格不是剧本，只是倾向');
+    tr.appendChild(meter('好奇', p.traits.curious, null));
+    tr.appendChild(meter('合群', p.traits.sociable, null));
+    tr.appendChild(meter('手巧', p.traits.craft_skill, null));
+    tr.appendChild(meter('谨慎', p.traits.cautious, null));
+    tr.appendChild(meter('温和', p.traits.kindness, null));
+    body.appendChild(tr);
+  }
+
+  const mem = section('记得的事');
+  if (p.memories && p.memories.length) {
+    for (const t of p.memories) mem.appendChild(el('div', 'mem-card', t));
+  } else mem.appendChild(el('p', null, '还没有留下句子。'));
+  body.appendChild(mem);
+}
+
+function renderPeople(body, state) {
+  const sorted = state.people.slice().sort((a, b) => b.age - a.age);
+  if (!sorted.length) { body.appendChild(el('p', null, '这片土地上暂时没有活着的人。')); return; }
+  const list = el('ul');
+  for (const p of sorted) {
+    const card = el('li', 'person-card' + (p.pid === selectedPid ? ' sel' : ''));
+    const top = el('div', 'top');
+    const nm = el('span', 'nm');
+    nm.textContent = p.name;
+    if (p.is_player) nm.appendChild(el('span', 'badge player', '你'));
+    top.appendChild(nm);
+    top.appendChild(el('span', 'role', `${Math.floor(p.age)} 岁`));
+    card.appendChild(top);
+    if (p.goal) card.appendChild(el('div', 'last', p.goal));
+    card.addEventListener('click', () => { selectedPid = p.pid; renderPanel(latestState); });
+    list.appendChild(card);
+  }
+  body.appendChild(list);
+}
+
+function renderScene(body, state) {
+  const se = state.season;
+  const lines = {
+    '春': '晴。土是湿的，植物长得很快。',
+    '夏': '白天很长，水和荫凉变得金贵。',
+    '秋': '该把吃的和树枝收起来了。',
+    '冬': '没有遮蔽的人会一直掉体温。',
+  };
+  const s = section('此刻');
+  s.appendChild(el('p', null, lines[se] || ''));
+  body.appendChild(s);
+
+  const settle = section('聚落');
+  if (state.settlements && state.settlements.length) {
+    const ul = el('ul');
+    for (const st of state.settlements) ul.appendChild(el('li', null, `${st.name} · 第 ${st.year} 年`));
+    settle.appendChild(ul);
+  } else settle.appendChild(el('p', null, '还没有。棚屋和人留在同一处之后，名字才会出现。'));
+  body.appendChild(settle);
+
+  const tech = section('已经出现的办法');
+  const techs = Object.values(state.tech_origins || {});
+  if (techs.length) {
+    const ul = el('ul');
+    for (const t of techs.slice(-8)) ul.appendChild(el('li', null, `${t.label}（${t.by_name || '某人'}）`));
+    tech.appendChild(ul);
+  } else tech.appendChild(el('p', null, '还没有被证实的办法。'));
+  body.appendChild(tech);
+}
+
+function renderHistory(body, state) {
+  const items = (state.chronicle || []).slice(-60).reverse();
+  if (!items.length) { body.appendChild(el('p', null, '还没有发生值得记下的事。')); return; }
+  const s = section('史记');
+  for (const c of items) {
+    const item = el('div', 'chrono');
+    item.appendChild(el('div', 'date', `第 ${c.year} 年`));
+    item.appendChild(el('div', 'title serif', c.text));
+    s.appendChild(item);
+  }
+  body.appendChild(s);
+}
+
+function renderWorld(body, state) {
+  const s = section('世界');
+  const g = el('div', 'stat-grid');
+  const cells = [['在世', state.population], ['已故', state.dead], ['屋子', state.huts], ['田', state.farms], ['存粮', state.stored]];
+  for (const [k, v] of cells) {
+    const c = el('div', 'stat-cell');
+    c.appendChild(el('div', 'k', k));
+    c.appendChild(el('div', 'v', String(v)));
+    g.appendChild(c);
+  }
+  s.appendChild(g);
+  body.appendChild(s);
+
+  const s2 = section('走过的时间');
+  s2.appendChild(el('p', null, `第 ${state.year} 年 · ${state.season} · 第 ${Math.floor(state.day % 90)} 日`));
+  body.appendChild(s2);
+}
+
+// ============ 整体渲染 ============
+function render() {
+  if (!latestState) return;
+  const s = latestState;
+  renderMap(s);
+  const seasonDay = Math.floor(s.day % 90);
+  document.getElementById('dateLabel').textContent = `第 ${s.year} 年 · ${s.season} · 第 ${seasonDay} 日`;
+  const meta = document.getElementById('metaLine');
+  meta.textContent = `${s.settlements && s.settlements.length ? s.settlements[0].name : '无聚落'} · ${s.population} 人`;
+  if (speed !== 'pause') {
+    const dot = el('span', 'dot'); meta.appendChild(dot);
+  }
+  renderPanel(s);
+}
+
+// ============ 速度控制 ============
+function setSpeed(s) {
+  speed = s;
+  document.querySelectorAll('.speedrow .seg').forEach(b => b.classList.toggle('active', b.dataset.speed === s));
+  if (timer) { clearInterval(timer); timer = null; }
+  if (s === 'day') timer = setInterval(() => step(1), 500);
+  else if (s === 'season') timer = setInterval(() => step(10), 700);
+  else if (s === 'year') timer = setInterval(() => step(40), 900);
+  render();
+}
+
+// ============ AI 接口配置 ============
+async function loadConfig() {
+  const r = await fetch('/api/llm_config');
+  const c = await r.json();
+  document.getElementById('baseUrl').value = c.base_url || '';
+  document.getElementById('modelName').value = c.model || '';
+  document.getElementById('apiKey').value = '';
+}
+function openConfig() { loadConfig().then(() => document.getElementById('configModal').style.display = 'flex'); }
+function closeConfig() { document.getElementById('configModal').style.display = 'none'; }
+async function saveConfig() {
+  const base_url = document.getElementById('baseUrl').value.trim();
+  const model = document.getElementById('modelName').value.trim();
+  const api_key = document.getElementById('apiKey').value;
+  const r = await fetch('/api/llm_config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ base_url, model, api_key }),
+  });
+  const res = await r.json();
+  closeConfig();
+  alert(res.ok ? (res.uses_http ? '已切换到真实模型' : '已保存（未填 base_url+model，用本地模拟）') : ('保存失败：' + res.error));
+}
+
+// ============ 事件绑定 ============
+document.getElementById('beginBtn').addEventListener('click', () => {
+  document.getElementById('titleScreen').style.display = 'none';
+  document.getElementById('gameScreen').style.display = 'flex';
+  refresh();
+});
+document.getElementById('configBtn').addEventListener('click', openConfig);
+document.getElementById('configBtn2').addEventListener('click', openConfig);
+document.getElementById('configCancel').addEventListener('click', closeConfig);
+document.getElementById('configSave').addEventListener('click', saveConfig);
+document.getElementById('resetBtn').addEventListener('click', async () => {
+  if (confirm('开一片新的野地？当前世界会被替换。')) {
+    await fetch('/api/reset', { method: 'POST' });
+    cam.fitted = false;
+    await refresh();
+  }
+});
+document.querySelectorAll('.speedrow .seg').forEach(b => b.addEventListener('click', () => setSpeed(b.dataset.speed)));
+document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll('.tab-btn').forEach(x => x.classList.toggle('active', x === b));
+  renderPanel(latestState);
+}));
+document.getElementById('zoomIn').addEventListener('click', () => { zoomAt(1.15); });
+document.getElementById('zoomOut').addEventListener('click', () => { zoomAt(1 / 1.15); });
+
+function zoomAt(k) {
+  const rect = canvas.getBoundingClientRect();
+  const mx = rect.width / 2, my = rect.height / 2;
+  const next = Math.max(0.4, Math.min(3, cam.zoom * k));
+  const kk = next / cam.zoom;
+  cam.x = mx - (mx - cam.x) * kk;
+  cam.y = my - (my - cam.y) * kk;
+  cam.zoom = next;
+  render();
+}
+
+// 地图交互：拖拽 + 滚轮缩放 + 悬停
+let dragging = null;
+canvas.addEventListener('pointerdown', (e) => {
+  dragging = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false };
+  canvas.classList.add('dragging');
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const px = e.clientX - rect.left, py = e.clientY - rect.top;
+  if (dragging) {
+    const dx = e.clientX - dragging.x, dy = e.clientY - dragging.y;
+    if (Math.hypot(dx, dy) > 4) dragging.moved = true;
+    cam.x = dragging.cx + dx; cam.y = dragging.cy + dy;
+    render();
+  } else {
+    if (latestState) pick(e.clientX - rect.left, e.clientY - rect.top);
+  }
+});
+canvas.addEventListener('pointerup', (e) => {
+  const moved = dragging && dragging.moved;
+  dragging = null;
+  canvas.classList.remove('dragging');
+  if (!moved && latestState) {
+    const rect = canvas.getBoundingClientRect();
+    const here = pick(e.clientX - rect.left, e.clientY - rect.top);
+    if (here && here.length) {
+      const cur = here.findIndex(p => p.pid === selectedPid);
+      selectedPid = here[(cur + 1) % here.length].pid;
+      setTab('people');
+      document.querySelectorAll('.tab-btn').forEach(x => x.classList.toggle('active', x.dataset.tab === 'people'));
+      renderPanel(latestState);
+    }
+  }
+});
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  const next = Math.max(0.4, Math.min(3, cam.zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
+  const k = next / cam.zoom;
+  cam.x = mx - (mx - cam.x) * k;
+  cam.y = my - (my - cam.y) * k;
+  cam.zoom = next;
+  render();
+}, { passive: false });
+
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll('.tab-btn').forEach(x => x.classList.toggle('active', x.dataset.tab === t));
+  renderPanel(latestState);
+}
+
+// 初始化
+refresh();
+</script>
+</body>
+</html>

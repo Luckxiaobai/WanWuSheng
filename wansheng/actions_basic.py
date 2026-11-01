@@ -43,6 +43,51 @@ def chebyshev(a: tuple[int, int], b: tuple[int, int]) -> int:
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
 
+def inventory_is_full(person: Person) -> bool:
+    return len(person.inventory) >= INVENTORY_LIMIT
+
+
+def drop_least_valuable(world: World, person: Person,
+                        protect: tuple[str, ...] = ("food",)) -> Optional[Item]:
+    """背包满了的时候，扔掉最不值钱的东西，给更要紧的物品腾位置。
+
+    为什么需要它：原型实测出现过「守着 11.5 份浆果饿死」的情况 ——
+    人物的 10 个背包槽被工具和材料塞满，Gather.check 直接拒绝，
+    而没有任何机制让他主动腾出空间。工具是永久占有，食物永远进不来，
+    饥饿于是单调上涨直到死亡。实测所有种子都在 200 天内全灭，
+    死因几乎全是饥饿，而地图上是 99% 满的浆果。
+
+    腾挪规则（按价值从低到高扔）：
+      1. 只有 1 件且是材料的，扔
+      2. 一堆里数量最少的先扔
+      3. 保护 category 在 protect 里的（默认保护食物）
+    工具（tool_role 非空）最后才扔，因为它们决定能不能干活。
+    """
+    held = world.held_items(person)
+    if not held:
+        return None
+
+    def keep_priority(item: Item) -> tuple:
+        d = item.definition
+        is_protected = d.category in protect
+        is_tool = d.tool_role is not None
+        # 越小越先扔：非保护 < 保护；非工具 < 工具
+        return (is_protected, is_tool, item.qty)
+
+    candidates = [it for it in held if it.definition.tool_role is None] or held
+    victim = min(candidates, key=keep_priority)
+
+    victim.holder = None
+    victim.pos = person.pos
+    if victim.iid in person.inventory:
+        person.inventory.remove(victim.iid)
+    memory_of(world, person, "action",
+              f"背包太满了，把{victim.name}放在地上", importance=0.2)
+    world.add_event("drop", f"{person.name} 在 {person.pos} 放下了{victim.name}",
+                    actors=[person.pid], pos=person.pos, importance=0.1)
+    return victim
+
+
 def nearby_campfire(world: World, pos: tuple[int, int], radius: int = 1) -> Optional[Item]:
     for it in world.items_at(pos[0], pos[1], radius=radius):
         if it.kind == "campfire" and it.durability > 0:
@@ -195,9 +240,12 @@ class Gather(Action):
                 f"没有趁手工具，无法获取{RESOURCE_LABEL.get(self.resource, self.resource)}",
                 ["tool"], hint=f"需要工具角色：{role}")
 
-        if len(person.inventory) >= INVENTORY_LIMIT:
-            return Verdict.deny("随身物品已满", ["inventory_space"])
-        return Verdict.accept(f"可采 {available:.1f}")
+        # 背包空间：不再直接拒绝。见 drop_least_valuable 的说明 ——
+        # 直接拒绝会让工具永久占满背包，人物守着满地的浆果饿死。
+        # 这里改为"验证器放行，结算时先扔一件再采"，让腾挪成为行动的一部分。
+        return Verdict.accept(f"可采 {available:.1f}" +
+                              ("（需先腾出背包空间）"
+                               if inventory_is_full(person) else ""))
 
     def duration(self, world: World, person: Person) -> int:
         return GATHER_WORK.get(self.resource, 3)
@@ -234,6 +282,17 @@ class Gather(Action):
         if tool is not None and tool.durability > 0:
             tool.durability = max(0.0, tool.durability - 1.0)
 
+        # 背包满了就先扔掉最不值钱的东西。食物本身受保护，
+        # 因此这里扔掉的一定是材料或多余的工具。
+        dropped = None
+        while inventory_is_full(person):
+            victim = drop_least_valuable(world, person)
+            if victim is None:
+                break
+            dropped = victim
+        if inventory_is_full(person):
+            return Outcome(False, "背包实在腾不出空间")
+
         item = world.spawn_item(kind, holder=person.pid, qty=qty, quality=quality,
                                 created_by=person.pid)
         # 采完之后顺手记下这处还剩多少，下一次决策才不会白跑
@@ -247,8 +306,11 @@ class Gather(Action):
         memory_of(world, person, "action", f"在 {self.pos} 采集{label}，得到 {item.name}×{qty}",
                   importance=0.3, tags={"resource": self.resource})
         person.traits["curious"] = min(1.0, person.traits.get("curious", 0.0) + 0.002)
-        return Outcome(True, text, log=[f"{self.resource} 存量 -{got:.1f}",
-                                        f"工具耐久 -1" if tool else "徒手采集"])
+        log = [f"{self.resource} 存量 -{got:.1f}",
+               "工具耐久 -1" if tool else "徒手采集"]
+        if dropped is not None:
+            log.append(f"背包满了，放下{dropped.name}")
+        return Outcome(True, text, log=log)
 
 
 # =====================================================================

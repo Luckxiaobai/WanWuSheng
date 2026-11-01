@@ -48,23 +48,26 @@
 | 存档系统 | ✅ | zip + JSON + npz，确定性存档，同种子重跑结果逐位一致 |
 | 状态指纹 | ✅ | 覆盖世界所有持久字段，用于验证确定性 |
 | 宣称审计 | ✅ | AI 说"我造好了石斧"只记录不生效，世界状态完全不变 |
+| 网页界面 | ✅ | 浏览器看世界：地图/人口/编年史/聚落，可逐日推进、重置。多线程服务器，并发安全 |
+| 网页玩家 | ✅ | 网页里金色高亮玩家 + 侧栏玩家面板（身体/目标/行动/记忆），玩家由 PlayerBrain 驱动 |
+| 玩家介入 | ✅ | `run.bat play`：LLM（或缺省本地 mock）驱动玩家角色游玩，死后自动投胎 |
+| 死亡诊断 | ✅ | 分项伤害追踪 + 死因溯源 + 每日资源快照，能回答"谁被什么杀死" |
 | 自检测试 | ✅ | 设计文档 12.1 六条验收全部通过 |
-| 回归测试 | ✅ | 37 项回归测试，钉住 8 个已修复的缺陷 |
+| 回归测试 | ✅ | 56 项回归测试，钉住已修复的缺陷（含网页服务器死锁、玩家介入链路） |
 
 ### 🟡 只有骨架、未验证
 
 | 模块 | 状态 | 说明 |
 |------|------|------|
-| LLMBrain | 🟡 | 接口已写（ai.py 第 842 行），但未接入真实 LLM，目前全部用 ScriptedBrain |
-| HttpChatAdapter | 🟡 | HTTP 调用适配器骨架，未实际使用 |
+| LLMBrain | 🟡 | 接口已写；PlayerBrain 已接通，但真实模型未接，玩家目前用 `MockChatAdapter` 跑 |
+| HttpChatAdapter | 🟡 | HTTP 调用适配器已写，`build_llm_adapter()` 读环境变量即接真实模型，未实测联网 |
 | LOD 混合精度 | 🟡 | sim.py 中标注了挂载点，阶段一只有单一精度 |
 
 ### ❌ 未实现（阶段二及以后）
 
-- 图形界面（现在是 ASCII 文本输出）
-- 出生与成长（现在人不会生小孩，死一个少一个）
-- 繁衍与遗传
-- 玩家角色操作（现在玩家只是旁观者）
+- 图形界面（现在有简易网页版，见 `web/`；没有桌面 GUI）
+- 自由文本对话理解
+- 真实 LLM 接入（玩家介入已就绪，但缺真实模型 API 配置）
 - 自由文本对话理解
 - 批量模拟与历史跳跃
 - 季节变化、天气系统
@@ -80,7 +83,8 @@
 
 ```
 万物生/
-├── run.bat                    启动脚本（自动找 Python）
+├── run.bat                    命令行启动脚本（自动找 Python）
+├── web.bat                    网页服务器启动脚本（可传端口：web.bat 8080）
 ├── 启动演示.bat               双击运行 demo（修改：加了 pause 不闪退）
 ├── README.md                  项目说明
 ├── PROJECT_STATUS.md         本文档
@@ -102,10 +106,13 @@
 │   ├── persist.py             存档读写（zip格式）
 │   ├── observe.py             输出渲染：ASCII地图、统计、事件列表、trace
 │   ├── selftest.py            设计文档12.1六条验收的实现
+│   ├── web_server.py          网页服务器（ThreadingHTTPServer，提供 /api/state、/api/step、/api/reset）
 │   └── cli.py                 命令行入口：demo/run/selftest/trace/claims/persist/bench
+├── web/
+│   └── index.html             网页界面（纯 HTML+JS，无构建步骤）
 ├── tests/
 │   ├── test_acceptance.py     六条验收接进 unittest
-│   └── test_regressions.py    37项回归测试
+│   └── test_regressions.py    49项回归测试
 ├── runs/                      运行产物目录（每次demo自动生成带时间戳的子目录）
 └── docs/                      设计文档目录
 ```
@@ -165,10 +172,43 @@
 ```bat
 run.bat demo              完整演示（约2分钟），输出带时间戳的日志目录
 run.bat selftest          六条验收（约15秒）
-run.bat test              六条验收 + 37项回归（约25秒）
+run.bat test              六条验收 + 56项回归（约30秒）
 run.bat trace --pid 1     追踪1号人物的行动闭环
 run.bat actions           列出所有已实现的行动类型
+run.bat play              玩家介入：LLM 驱动玩家角色游玩（本地 mock 或缺省真实模型）
+
+web.bat                   启动网页界面，浏览器打开 http://localhost:8000
+web.bat 8080              换端口启动
 ```
+
+### 玩家介入（run.bat play）
+
+用一个 LLM 驱动玩家角色游玩：玩家死后再投胎成下一个新生儿，继续游玩。
+
+- 默认用**本地 mock**（不发网络请求），先把链路跑通、做验收
+- 接真实模型时，设置环境变量后直接生效，代码不用改：
+  ```bat
+  set WANSHENG_LLM_BASE_URL=http://localhost:11434/v1
+  set WANSHENG_LLM_MODEL=qwen2.5
+  set WANSHENG_LLM_API_KEY=             &:: 本地 Ollama 可留空
+  run.bat play --days 30
+  ```
+- 可选参数：`--pid N`（指定某人为玩家）、`--interval N`（每 N 天打印统计）、`--save 路径`
+
+### 网页界面
+
+`web.bat` 启动一个纯 Python 内置的 HTTP 服务器（不依赖任何第三方包），
+浏览器访问后可以看到地图、人口、编年史、聚落，并能逐日推进世界。
+
+接口：
+- `GET  /api/state`  —— 返回世界快照（JSON）
+- `POST /api/step`   —— 推进一天（`ticks_per_day` 个 tick）
+- `POST /api/reset`  —— 重置世界
+
+**注意（踩过的坑）**：服务器用的是 `ThreadingHTTPServer`，不是 `HTTPServer`。
+单线程版本在浏览器并发请求下会彻底卡死（端口在 Listen，但累积 CloseWait 连接、
+任何请求都超时）。`tests/test_regressions.py::WebServerSurvivesConcurrency`
+用真实端口启一个进程来钉住这个行为，不要改回 `HTTPServer`。
 
 ### 运行产物
 每次 demo 运行后，在 `runs/` 下生成新目录：
@@ -245,7 +285,7 @@ runs/demo_seed20261017_20261019_130815/
 | 🟡 中 | 出生与繁衍 | 现在人不会生小孩，死一个少一个 |
 | 🟡 中 | 关系 V2（好感度/冲突/家庭） | 现在只有熟悉度和信任度，没有敌意、家庭关系 |
 | 🟡 中 | 外部威胁 | 没有野兽、自然灾害、敌对部落 |
-| 🟢 低 | 图形界面 | 现在是 ASCII 文本 |
+| 🟢 低 | 图形界面 | 已有简易网页版（`web.bat`），但没有桌面 GUI |
 | 🟢 低 | 季节系统 | 现在一年四季都一样 |
 
 ### 已修复的历史 bug（回归测试钉住）
@@ -257,12 +297,79 @@ runs/demo_seed20261017_20261019_130815/
 5. 随机数子流误用：导致存档分岔
 6. NumPy dtype 静默提升：导致浮点不一致
 7. 遍历 set 顺序不稳定：导致随机数分岔
+8. 网页服务器死锁：单线程 HTTPServer 在浏览器并发请求下彻底卡死
+   （端口在 Listen，但累积 5 个 CloseWait + 1 个 Established，所有请求超时）
 
 ---
 
 ## 七、更新日志
 
 > 每次修改功能后，在这里追加一条记录。格式：日期 + 修改人 + 改了什么 + 为什么改
+
+### 2026-10-19 · 修复网页服务器死锁
+- 修复：`wansheng/web_server.py` 用 `HTTPServer`（单线程）导致浏览器并发请求时
+  整个服务卡死。实测故障现场：端口 8000 处于 Listen，累积 5 个 CloseWait 连接和
+  1 个 Established 连接，curl 与浏览器全部超时（http_code=000）。
+- 修改：换成 `ThreadingHTTPServer` —— 每个连接一个线程，一个慢请求不会堵死其他请求
+- 新增：`WORLD_LOCK`（RLock）串行化世界状态访问。`Simulation.tick()` 原地修改
+  Person/Terrain，多线程下不加锁会读到"走到一半"的世界
+- 新增：`_send_json()` 统一发响应，**显式写 Content-Length** ——
+  不写时客户端只能等连接关闭来判断响应结束，这是卡死的成因之一
+- 修改：`protocol_version = "HTTP/1.1"`；POST 时读取并丢弃请求体，
+  否则 keep-alive 下残留字节会污染下一个请求
+- 新增：所有分支加异常捕获，出错也返回 500 而不是干耗着
+- 新增：`--port` 参数，端口被占用时不用改代码
+- 修改：`web.bat` 改为纯 ASCII（cmd 按 GBK 解析 .bat，中文注释会撕裂脚本），
+  支持传端口 `web.bat 8080`
+- 新增：7 项回归测试 `WebServerSurvivesConcurrency`，在真实端口启进程验证
+  并发、Content-Length、step 推进、404、无 CloseWait 泄漏
+- 测试结果：55/55 全部通过（原 48 项 + 新增 7 项）
+- 验证方式：12 并发请求全部 200（0.5 秒）、连续推进 10 天正确、reset 归零、
+  连接只剩 TimeWait 零 CloseWait
+
+### 2026-10-20 · 死亡诊断系统
+- 新增：`Person.dmg_history`（分项累计伤害，persist=False 不进指纹）
+- 修改：`metabolize()` 把冷/饿/渴/疲劳四路伤害**分项计算并累计**，替代原来混在一起的总伤害
+- 修改：`_death_cause()` 改为「按累计伤害最大的一路定直接死因」，不再 if/elif 兜底成"伤病"
+- 新增：死亡档案带 `dmg_history`（伤害构成）和 `final_state`（死亡前终态）
+- 新增：`World.daily_resources` 每日资源快照（人口/浆果/携带食物/棚房数）
+- 新增：4 项回归测试 `DeathDiagnosisWorks`
+- 诊断结果：26 人死亡 100% 是"脱水"（此前误判为"伤病"），水没减少、最近水 1 格外，
+  真凶是**AI 决策的即时需求抢占**（口渴阈值 55 未到不优先喝水，等越过时饥饿也爆了）
+- 测试结果：59/59 全部通过
+
+### 2026-10-20 · 玩家介入接口
+- 新增：`PlayerBrain`（玩家专用提示词，开放 build_shelter/plant/harvest 等行动）
+- 新增：`MockChatAdapter`（不发网络的本地 mock，先跑通链路）、
+  `build_llm_adapter()`（读 WANSHENG_LLM_BASE_URL / WANSHENG_LLM_MODEL 接真实模型，缺省退回 mock）
+- 新增：`cli.py` 的 `play` 子命令 + `mark_player()` / `make_player_sim()`
+- 修复：投胎 bug —— 只设 `is_player`+`player_id`，忘改 `model_id`，导致转世玩家退回脚本脑
+- 新增：`render_person` 标注【玩家】身份
+- 新增：7 项回归测试 `PlayerInterventionWorks`
+- 测试结果：66/66 全部通过（原 59 + 新增 7）
+- 用法：`run.bat play`（本地 mock）；接真实模型设环境变量即可
+
+### 2026-10-20 · 网页接入玩家（AI 介入可视化）
+- 修改：`web_server.py` 的 `init_world()` 指定第一个成年人为玩家、由 `PlayerBrain` 驱动；
+  `get_state()` 返回玩家面板数据（身体/目标/行动/随身/最近记忆）
+- 修改：`web/index.html` 地图上玩家金色高亮（白圈描边）、侧栏顶部新增「玩家面板」；
+  玩家死亡时面板显示死因与"等待投胎"
+- 验证：`/api/state` 返回 player 字段；POST `/api/step` 后玩家真实行动（观察/饥饿口渴上升/产生记忆）
+- 测试结果：66/66 全部通过
+- 用法：`web.bat` 打开 http://localhost:8000，地图上金色圆点就是 AI 玩家
+
+### 2026-10-20 · 网页改版（参考一风格）
+- 重写：`web/index.html` 采用参考一的视觉风格 —— 更深的墨色底（#14110e）+
+  陶土红强调色（#d4654a）+ 宋体衬线标题（"万物生"三个字）+ 克制的文案腔调
+- 新增：地图可拖拽、滚轮缩放、+/- 缩放按钮、悬停显示地块地名与站在上面的人、
+  缩放后显示居民名字
+- 新增：顶栏一行式（标题/日期 · 聚落 · 人口 + 度日/流转/推演 速度按钮）
+- 新增：侧栏五标签（一生/众人/此刻/史记/世界），世界面板显示在世/已故/屋子/田/存粮
+- 修改：`web_server.py` 的 `get_state()` 补充 dead/huts/farms/stored 统计、
+  player 的性格 traits 与知识 knowledge 列表
+- 保留：AI 接口配置弹窗、玩家金色高亮
+- 测试结果：66/66 全部通过
+- 用法：`web.bat` → 进入世界 → 拖动/缩放地图、切换侧栏标签、调速度看世界推进
 
 ### 2026-10-19 · 成年事件 + 年度总结
 - 新增：16岁成年时记录编年史

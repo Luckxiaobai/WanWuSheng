@@ -12,17 +12,20 @@
 
 ## 快速开始
 
-### 方式一：双击 `run.bat`（Windows，最省事）
+### 方式一：双击 `run.bat` / `web.bat`（Windows，最省事）
 
 ```bat
 run.bat              :: 列出所有命令
 run.bat demo         :: 完整演示（约 2 分钟）
 run.bat selftest     :: 六条验收（约 15 秒）
-run.bat test         :: 六条验收 + 37 项回归（约 25 秒）
+run.bat test         :: 六条验收 + 49 项回归（约 30 秒）
 run.bat trace --pid 1
+
+web.bat              :: 启动网页界面，浏览器打开 http://localhost:8000
+web.bat 8080         :: 换端口
 ```
 
-`run.bat` 会自动找到可用的 Python 解释器。**这一步不能省**，因为：
+`run.bat` / `web.bat` 会自动找到可用的 Python 解释器。**这一步不能省**，因为：
 
 - 本机的 `python` 是 Microsoft Store 的占位存根，运行会直接返回 `9009`
 - 项目需要 `numpy`，只能用带 numpy 的解释器
@@ -60,11 +63,30 @@ python -m wansheng bench --width 64 --height 64 --people 60 --days 30
 
 # 列出已实现的通用行动类型
 python -m wansheng actions
+
+# 网页界面（浏览器打开 http://localhost:8000）
+python -m wansheng.web_server
+python -m wansheng.web_server --port 8080
 ```
 
 无第三方依赖（除 `numpy`，仅用于地形与资源场）。
 不需要 `pip install` 任何东西，所有模块都在 `wansheng/` 目录里。
 运行产物写到 `runs/`。
+
+## 网页界面
+
+`web.bat` 启动一个纯 Python 内置的 HTTP 服务器（不需要任何第三方包），
+浏览器里能看到地图、人口、编年史、聚落，并能逐日推进、重置世界。
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/state` | 世界快照（JSON）：季节、天数、人口、地形、遮蔽、农田、编年史、聚落、技术起源 |
+| `POST /api/step` | 推进一天 |
+| `POST /api/reset` | 重置世界 |
+
+服务器用 `ThreadingHTTPServer` 而不是 `HTTPServer`。这不是随意选择：
+单线程版本在浏览器并发请求下会彻底卡死——端口处于 Listen，但请求全部超时。
+`tests/test_regressions.py::WebServerSurvivesConcurrency` 在真实端口上启进程钉住这个行为。
 
 ## 它现在跑成什么样
 
@@ -103,10 +125,10 @@ python -m wansheng actions
 
 ```bash
 python -m wansheng selftest           # 文档 12.1 的六条验收
-python -m unittest discover -s tests  # 六条验收 + 37 项回归，共 43 项
+python -m unittest discover -s tests  # 六条验收 + 49 项回归，共 55 项
 ```
 
-43 项全绿。回归测试专门钉住对抗性复核找出的八个缺陷——
+55 项全绿。回归测试钉住已经修复的每一个缺陷——
 **它们的价值不在"通过"，而在一旦有人改回去就会失败。**
 
 ## 目录结构

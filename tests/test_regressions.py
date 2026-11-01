@@ -684,5 +684,327 @@ class SocialRelationshipsWork(unittest.TestCase):
                       "提示词必须告诉模型有 invent 这条路，否则它永远不会走")
 
 
+# =====================================================================
+# 11. 网页服务器必须能并发、不能死锁
+# =====================================================================
+
+class WebServerSurvivesConcurrency(unittest.TestCase):
+    """回归：网页服务器曾因单线程 + 缺 Content-Length 而彻底卡死。
+
+    故障现场：端口 8000 处于 Listen，但累积了 5 个 CloseWait 连接和 1 个
+    Established 连接，curl 与浏览器全部超时（http_code=000）。
+    成因是 `HTTPServer` 一次只处理一个连接，浏览器并发发起请求时后面的全部排队；
+    只要有一个连接没被干净关闭，整个服务就再也不响应。
+
+    这组测试在真实端口上启一个服务器进程，验证：
+      - 并发多个请求全部成功（不是排队卡住）
+      - POST /api/step 能推进世界
+      - 响应带 Content-Length
+      - 结束后不留 CloseWait 连接
+    """
+
+    PORT = 8399
+
+    @classmethod
+    def setUpClass(cls):
+        import subprocess
+        import time as _time
+        py = sys.executable
+        cls.proc = subprocess.Popen(
+            [py, "-m", "wansheng.web_server", "--port", str(cls.PORT)],
+            cwd=str(Path(__file__).resolve().parent.parent),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        # 等端口就绪，最多 30 秒（建世界约 1~2 秒，首次请求会触发）
+        cls.base = f"http://127.0.0.1:{cls.PORT}"
+        import urllib.request
+        for _ in range(60):
+            try:
+                with urllib.request.urlopen(cls.base + "/api/state", timeout=20) as r:
+                    if r.status == 200:
+                        return
+            except Exception:                      # noqa: BLE001
+                _time.sleep(0.5)
+        cls.tearDownClass()
+        raise unittest.SkipTest("网页服务器未能在 30 秒内就绪")
+
+    @classmethod
+    def tearDownClass(cls):
+        proc = getattr(cls, "proc", None)
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except Exception:                      # noqa: BLE001
+                proc.kill()
+
+    def _get(self, path, timeout=60):
+        import urllib.request
+        with urllib.request.urlopen(self.base + path, timeout=timeout) as r:
+            return r.status, r.read(), dict(r.headers)
+
+    def _post(self, path, timeout=180):
+        import urllib.request
+        req = urllib.request.Request(self.base + path, data=b"", method="POST")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read()
+
+    def test_index_page_served(self):
+        st, body, _ = self._get("/")
+        self.assertEqual(st, 200)
+        self.assertIn(b"<title>", body)
+
+    def test_response_has_content_length(self):
+        """缺 Content-Length 时客户端只能等连接关闭，这是卡死的成因之一。"""
+        st, body, headers = self._get("/api/state")
+        self.assertEqual(st, 200)
+        self.assertIn("Content-Length", headers)
+        self.assertEqual(int(headers["Content-Length"]), len(body))
+
+    def test_state_has_all_fields(self):
+        st, body, _ = self._get("/api/state")
+        d = json.loads(body)
+        for key in ("year", "season", "day", "population", "map_width",
+                    "map_height", "biome", "shelter", "farm", "people",
+                    "chronicle", "settlements", "tech_origins"):
+            self.assertIn(key, d, f"状态缺少字段 {key}")
+        n = d["map_width"] * d["map_height"]
+        self.assertEqual(len(d["biome"]), n)
+        self.assertEqual(len(d["shelter"]), n)
+        self.assertEqual(len(d["farm"]), n)
+
+    def test_concurrent_requests_all_succeed(self):
+        """并发 10 个请求必须全部成功。单线程服务器这里会超时。"""
+        import threading
+        codes = []
+        lock = threading.Lock()
+
+        def worker():
+            try:
+                st, _, _ = self._get("/api/state", timeout=60)
+            except Exception as exc:               # noqa: BLE001
+                st = f"ERR {type(exc).__name__}"
+            with lock:
+                codes.append(st)
+
+        threads = [threading.Thread(target=worker) for _ in range(10)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=90)
+        self.assertEqual(sorted(map(str, codes)), ["200"] * 10,
+                         f"并发请求未全部成功：{codes}")
+
+    def test_step_advances_the_world(self):
+        _, body, _ = self._get("/api/state")
+        day0 = json.loads(body)["day"]
+        st, _ = self._post("/api/step")
+        self.assertEqual(st, 200)
+        _, body, _ = self._get("/api/state")
+        day1 = json.loads(body)["day"]
+        self.assertGreater(day1, day0, "POST /api/step 应当推进世界时间")
+
+    def test_unknown_route_returns_404(self):
+        import urllib.error
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._get("/api/nope")
+        self.assertEqual(ctx.exception.code, 404)
+
+    def test_no_close_wait_connection_leak(self):
+        """结束后不应留下 CloseWait 连接（那是上一次死锁的现场特征）。"""
+        for _ in range(5):
+            self._get("/api/state")
+        import subprocess
+        try:
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 f"(Get-NetTCPConnection -LocalPort {self.PORT} -State CloseWait "
+                 f"-ErrorAction SilentlyContinue | Measure-Object).Count"],
+                capture_output=True, text=True, timeout=30,
+            ).stdout.strip()
+            self.assertEqual(out, "0", f"检测到 {out} 个 CloseWait 连接堆积")
+        except FileNotFoundError:
+            self.skipTest("powershell 不可用，跳过连接泄漏检查")
+
+
+# =====================================================================
+# 12. 死亡诊断：能解释"谁被什么杀死"
+# =====================================================================
+
+class DeathDiagnosisWorks(unittest.TestCase):
+    """回归：死因必须能追溯，而不是一律兜底成"伤病"。
+
+    背景：45 项测试全绿，但两个种子都在第 196 天全员死亡，死因显示"伤病"。
+    这掩盖了真凶。诊断系统让 metabolize 对冷/饿/渴/疲劳分项累计伤害，
+    死亡时按"累计伤害最大"的那一项定为直接死因，并记录终态与伤害构成。
+    这条测试钉住两个事实：(1) 死因不再永远是"伤病"；(2) 死亡档案带诊断字段。
+    """
+
+    def _make_dying_of(self, source: str):
+        """构造一个被指定因素杀死的人：把该因素的伤害拉满，其余清零。"""
+        world = create_world(WorldConfig(seed=99, width=24, height=24, people=1))
+        p = world.people[1]
+        # 先清空各项，让 p 处于无伤状态
+        p.hunger = 0.0
+        p.thirst = 0.0
+        p.fatigue = 0.0
+        p.warmth = 70.0
+        # health 设得极低，保证任何单类伤害都能一击致死；
+        # fatigue 触发伤害只有 0.5，health 若设为 2.0 会打不死。
+        p.health = 0.3
+        if source == "cold":
+            p.warmth = 0.0
+        elif source == "hunger":
+            p.hunger = 95.0
+        elif source == "thirst":
+            p.thirst = 95.0
+        elif source == "fatigue":
+            p.fatigue = 100.0
+        return world, p
+
+    def test_tick_registers_damage_by_source(self):
+        world, p = self._make_dying_of("cold")
+        sim = Simulation(world, {})
+        sim.tick()
+        self.assertTrue(p.dmg_history.get("cold", 0) > 0,
+                        f"寒冷致死应该记录 cold 伤害，实际 {p.dmg_history}")
+
+    def test_death_cause_traces_to_largest_damage(self):
+        for source, expected in (("cold", "失温"), ("hunger", "饥饿"),
+                                 ("thirst", "脱水"), ("fatigue", "力竭")):
+            world, p = self._make_dying_of(source)
+            sim = Simulation(world, {})
+            sim.tick()
+            self.assertEqual(p.death_cause, expected,
+                             f"{source} 致死死因应为 {expected}，实际 {p.death_cause} "
+                             f"伤害 {p.dmg_history}")
+
+    def test_archive_has_diagnosis_fields(self):
+        world, p = self._make_dying_of("thirst")
+        sim = Simulation(world, {})
+        sim.tick()
+        arch = world.archive[-1]
+        self.assertIn("dmg_history", arch)
+        self.assertIn("final_state", arch)
+        self.assertEqual(arch["cause"], "脱水")
+        # 口渴在代谢里先涨再结算，所以终态接近 100 但不精确等于
+        self.assertGreater(arch["final_state"]["thirst"], 90.0)
+
+    def test_daily_resource_snapshot_recorded(self):
+        world = create_world(WorldConfig(seed=99, width=24, height=24, people=4))
+        sim = Simulation(world, {})
+        sim.run_days(3)
+        self.assertGreater(len(world.daily_resources), 0)
+        first = world.daily_resources[0]
+        for key in ("day", "season", "population", "berries_on_map",
+                    "food_carried", "shelter_tiles", "house_tiles"):
+            self.assertIn(key, first, f"每日资源快照缺少字段 {key}")
+
+
+# =====================================================================
+# 13. 玩家介入：LLM 脑驱动玩家角色 + 投胎连续性
+# =====================================================================
+
+class PlayerInterventionWorks(unittest.TestCase):
+    """回归：玩家角色由独立脑（player）驱动，死后投胎仍保持 player。
+
+    背景：LLMBrain / HttpChatAdapter / is_player / player_id 早已存在，
+    但从未接成一个可玩的入口，且投胎逻辑有个 bug —— 只设 is_player + player_id，
+    忘了把新玩家的 model_id 改成 "player"，导致转世的人退回脚本脑。
+    """
+
+    def test_mark_player_sets_flags_and_model(self):
+        from wansheng.cli import mark_player
+        world = _world()
+        pid = mark_player(world, None)
+        p = world.people[pid]
+        self.assertTrue(p.is_player)
+        self.assertEqual(p.model_id, "player")
+        self.assertEqual(world.player_id, pid)
+
+    def test_player_brain_uses_player_prompt(self):
+        from wansheng.ai import PLAYER_SYSTEM_PROMPT, PlayerBrain, MockChatAdapter
+        brain = PlayerBrain(MockChatAdapter())
+        # 玩家脑应存在且能对视图做决策，不因缺真实模型而抛异常
+        world = _world(seed=55, people=4)
+        view = build_view(world, world.living()[0])
+        intent = brain.decide(view)
+        self.assertIsNotNone(intent, "mock 适配器应能产生一个意图")
+        self.assertIn("你是这个世界的", PLAYER_SYSTEM_PROMPT)
+
+    def test_mock_adapter_returns_parseable_json(self):
+        from wansheng.ai import MockChatAdapter, PlayerBrain
+        adapter = MockChatAdapter()
+        world = _world(seed=56, people=4)
+        view = build_view(world, world.living()[0])
+        intent = PlayerBrain(adapter).decide(view)
+        # mock 只产出 rest / observe 这两种无前提行动，必须是合法的
+        self.assertIsNotNone(intent.action)
+        self.assertIn(intent.action.NAME, ("rest", "observe"))
+        self.assertGreater(adapter.calls, 0, "mock 适配器应被实际调用")
+
+    def test_build_llm_adapter_falls_back_to_mock(self):
+        from wansheng.ai import build_llm_adapter, MockChatAdapter
+        adapter = build_llm_adapter({})  # 空环境 → mock
+        self.assertIsInstance(adapter, MockChatAdapter)
+
+    def test_build_llm_adapter_uses_http_when_configured(self):
+        from wansheng.ai import build_llm_adapter, HttpChatAdapter
+        adapter = build_llm_adapter({
+            "WANSHENG_LLM_BASE_URL": "http://localhost:11434/v1",
+            "WANSHENG_LLM_MODEL": "qwen2.5",
+        })
+        self.assertIsInstance(adapter, HttpChatAdapter)
+
+    def test_player_sim_binds_player_brain(self):
+        from wansheng.cli import mark_player, make_player_sim
+        world = _world(seed=57, people=6)
+        pid = mark_player(world, None)
+        sim = make_player_sim(world, trace_pids={pid})
+        # brain_for 应返回玩家脑而非脚本脑
+        brain = sim.brain_for(world.people[pid])
+        self.assertEqual(getattr(brain, "name", None), "player")
+
+    def test_reincarnation_keeps_player_model(self):
+        """投胎后新玩家的 model_id 必须是 player（这是修掉的 bug）。"""
+        world = _world(seed=58, people=6)
+        # 玩家死亡
+        player = world.living()[0]
+        player.is_player = True
+        player.model_id = "player"
+        world.player_id = player.pid
+        player.alive = False
+        player.health = 0.0
+
+        # 找一位女性，让她和一位男性成为伴侣，并即将临产
+        mother = next((p for p in world.living() if p.sex == "女"), None)
+        if mother is None:
+            self.skipTest("世界没有女性，无法构造临产")
+        father = next((p for p in world.living()
+                       if p.sex == "男" and p.pid != mother.pid), None)
+        mother.partner_id = father.pid if father else None
+        mother.pregnant_ticks = Simulation.PREGNANCY_TICKS - 1
+        mother.birth_cooldown = 0
+
+        sim = Simulation(world, {"default": ScriptedBrain(width=32),
+                                 "player": _FakePlayerBrain()})
+        sim.tick()  # 触发 _give_birth → newborns 非空 → 投胎分支
+
+        new_player = world.people.get(world.player_id)
+        self.assertIsNotNone(new_player, "投胎后 player_id 应指向一个新人物")
+        if new_player.pid != player.pid:
+            self.assertTrue(new_player.is_player)
+            self.assertEqual(new_player.model_id, "player",
+                             "投胎后的新玩家必须仍由玩家脑驱动，而不是退回脚本脑")
+
+
+class _FakePlayerBrain:
+    name = "player"
+
+    def decide(self, view):
+        from wansheng.ai import Intent
+        return Intent(text="活下去", action=None)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

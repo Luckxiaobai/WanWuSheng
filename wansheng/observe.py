@@ -164,8 +164,9 @@ def render_person(world: World, pid: int) -> str:
     if p is None:
         return f"（没有编号为 {pid} 的人）"
     status = "在世" if p.alive else f"已故（第 {p.death_tick // world.cfg.ticks_per_day:.1f} 天，{p.death_cause}）"
+    player_tag = "　【玩家】" if p.is_player else ""
     lines = [
-        f"{p.name}（#{p.pid}，{p.sex}，{p.age_years:.1f} 岁，{status}）",
+        f"{p.name}（#{p.pid}，{p.sex}，{p.age_years:.1f} 岁，{status}）{player_tag}",
         f"  位置 {p.pos}　饥饿 {p.hunger:.0f}　口渴 {p.thirst:.0f}　"
         f"疲劳 {p.fatigue:.0f}　健康 {p.health:.0f}",
         f"  目标 {p.goal.text if p.goal else '（无）'}"

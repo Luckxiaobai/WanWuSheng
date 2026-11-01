@@ -407,6 +407,14 @@ class Person:
     death_cause: Optional[str] = None
     is_player: bool = False  # 是否是玩家扮演的角色
 
+    # 诊断：分项累计健康损失（key 是伤害来源，见 sim.Metabolize 定义的来源名）。
+    # 只用于死亡诊断（"到底是被什么杀死的"），不参与游戏规则结算，
+    # 因此标 persist=False 不进存档，避免污染确定性指纹。
+    # 格式：{"cold": 8.0, "hunger": 3.0, ...}
+    dmg_history: dict[str, float] = field(default_factory=dict,
+                                          repr=False, compare=False,
+                                          metadata={"persist": False})
+
     # 生育与家庭
     partner_id: Optional[int] = None       # 伴侣 pid
     pregnant_ticks: Optional[int] = None   # 怀孕天数（None=未怀孕）

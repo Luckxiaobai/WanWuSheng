@@ -20,9 +20,12 @@ from types import MappingProxyType
 from typing import Any, Mapping, Optional, Protocol
 
 from .actions import Action, build_action, safe_action
-from .actions_basic import Drink, Eat, Gather, MoveTo, Observe, PickUp, Rest, Wait, chebyshev
+from .actions_basic import (
+    BuildShelter, Drink, Eat, Gather, MoveTo, Observe, PickUp, Rest, Wait, chebyshev,
+)
 from .actions_craft import Craft, Experiment, MakeDesign
 from .actions_social import Teach, Talk
+from .config import season_index
 from .model import (
     CLAIM_TEXT_LIMIT as _CLAIM_TEXT_LIMIT,
     CONCEPTS,
@@ -119,6 +122,9 @@ class PersonView:
     thirst: float
     fatigue: float
     health: float
+    warmth: float                                       # 体温 0~100
+    season: int                                         # 0春 1夏 2秋 3冬
+    shelter: int                                        # 脚下遮蔽等级 0露天 1棚 2房
 
     inventory: tuple[tuple[int, str, str, int], ...]      # (iid, kind, 名称, 数量)
     tools: tuple[str, ...]                                 # 可用工具角色
@@ -188,6 +194,9 @@ def build_view(world: World, person: Person, last_result: Optional[str] = None) 
         thirst=round(person.thirst, 1),
         fatigue=round(person.fatigue, 1),
         health=round(person.health, 1),
+        warmth=round(person.warmth, 1),
+        season=season_index(world.day),
+        shelter=int(world.terrain.shelter[person.pos[1], person.pos[0]]),
         inventory=tuple(inv),
         tools=tuple(sorted(roles)),
         known_concepts=tuple(sorted(person.knowledge)),
@@ -386,6 +395,22 @@ class ScriptedBrain:
         if view.fatigue > 88:
             return Intent(text="实在走不动了，先睡一觉", action=Rest(ticks=6),
                           goal_kind="survive", goal_text="恢复体力")
+
+        # 0.5 冬天取暖优先于一切需求（仅次于力竭）。
+        #    修好体温量纲后，冬天露天 -36/天，两天就冻僵、五小时就死。
+        #    而 BuildShelter 行动类一直存在、却从不被提议，于是没人建房子，
+        #    人人露天过冬，所有种子都在第 196 天全灭。这里补上这条决策：
+        #    - 都快冻僵了（warmth < 35）且脚下没遮蔽 → 立刻搭个棚子
+        #    - 深秋/冬天脚下还是露天、手上有木头 → 提前建遮蔽
+        if view.season in (2, 3):
+            if view.warmth < 35 and view.shelter < 1:
+                return Intent(text="太冷了，赶紧搭个棚子",
+                              action=BuildShelter(pos=view.pos),
+                              goal_kind="survive", goal_text="建遮蔽取暖")
+            if view.warmth < 50 and view.shelter < 2 and self._count(view, "wood") >= 2:
+                return Intent(text="冬天要来了，先把遮蔽建好",
+                              action=BuildShelter(pos=view.pos),
+                              goal_kind="survive", goal_text="过冬前建好遮蔽")
 
         # 1. 口渴
         if view.thirst > 55:
@@ -856,6 +881,31 @@ craft{recipe} / experiment{concept} / teach{target,key} / talk{target,text,asser
 注意：你说自己拥有什么、做过什么，都不会让世界承认；只有行动才能改变世界。"""
 
 
+PLAYER_SYSTEM_PROMPT = """你正在扮演一个生活在原始世界中的真实的人，你是这个世界的「玩家」角色，世界会持续运转，而你只能活一次（死后会转世成另一个人）。
+
+规则：
+1. 你只能依据下面「你所知道的信息」行动，绝不能使用这些信息之外的知识。
+2. 你的身体有饥饿、口渴、疲劳、体温、健康这些真实状态；不处理它们，你会死。
+3. 你有自己的目标和自由意志，但每件事都必须通过下面的行动去真正执行。
+4. 说"我做到了"没有用；只有行动被系统验证通过，结果才会发生。
+5. 你可以和身边的人交谈、传授知识、结伴、建造、探索——像一个真正的求生者那样活。
+
+请只输出一个 JSON 对象：
+{
+  "text": "你此刻的想法，第一人称，一到两句",
+  "action": {"name": "行动名", "params": {}},
+  "claims": [],
+  "goal": "你此刻想做的事，一句话"
+}
+可用行动：move_to{target:[x,y]} / observe{} / gather{resource,pos} /
+drink{pos} / eat{iid} / rest{ticks} / pick_up{iid} / drop{iid} / wait{ticks} /
+craft{recipe} / experiment{concept} / teach{target,key} / talk{target,text,assertions} /
+build_shelter{pos} / plant{pos} / harvest{pos} / make_design{design}
+
+行动参数里的 pos 是 [x, y]，iid 是你随身物品的编号，target 是对方的人物编号。
+遇到不清楚的情况，先做最小的安全行动（观察、喝水、吃、休息）。"""
+
+
 class LLMBrain:
     """把任意模型接成人物大脑。换模型不重置人物（文档 10.2）。"""
 
@@ -922,6 +972,103 @@ class LLMBrain:
         )
 
 
+class PlayerBrain(LLMBrain):
+    """玩家的脑：和 LLMBrain 一样接真实模型，但用玩家专用提示词。
+
+    与普通居民 LLMBrain 的区别只有系统提示词不同：玩家被明确告知
+    「你是玩家角色、会转世、要像求生者一样真正行动」，并开放 build_shelter /
+    plant / harvest 等更多行动。决策与验证的管道完全复用 LLMBrain。
+    """
+
+    name = "player"
+
+    def __init__(self, adapter: ModelAdapter, timeout: float = 20.0):
+        super().__init__(adapter, model_id="player", timeout=timeout)
+
+    def decide(self, view: PersonView) -> Optional[Intent]:
+        # 只替换系统提示词，其余逻辑（JSON 解析、safe_action、失败降级）走父类。
+        return self._decide_with_prompt(view, PLAYER_SYSTEM_PROMPT)
+
+    def _decide_with_prompt(self, view: PersonView, system_prompt: str) -> Optional[Intent]:
+        try:
+            raw = self.adapter.complete(system_prompt, self.build_prompt(view), timeout=self.timeout)
+            data = self._extract_json(raw)
+        except (urllib.error.URLError, TimeoutError, ValueError, KeyError, OSError) as exc:
+            self.failures += 1
+            return Intent(text=f"（模型不可用：{type(exc).__name__}，本回合不做新决定）", action=None)
+
+        action = None
+        note = ""
+        spec = data.get("action") or {}
+        if not isinstance(spec, dict):
+            spec = {}
+        if spec.get("name"):
+            params = spec.get("params")
+            action, err = safe_action(str(spec["name"]), params if isinstance(params, dict) else {})
+            if action is None:
+                self.failures += 1
+                note = f"（模型提出的行动无法构造：{err}）"
+
+        claims = data.get("claims") if isinstance(data.get("claims"), list) else []
+        return Intent(
+            text=(str(data.get("text", "")) + note)[:400],
+            action=action,
+            claims=[c for c in claims if isinstance(c, dict)],
+            goal_kind="player",
+            goal_text=(str(data.get("goal"))[:GOAL_TEXT_LIMIT] if data.get("goal") else None),
+        )
+
+
+class MockChatAdapter:
+    """本地模拟的 LLM 适配器：不发任何网络请求，用确定性规则产出一个"像模像样"的回复。
+
+    用途：在没有真实模型 API 时把「玩家介入」这条链路先跑通、做验收。
+    换真实模型时，只需把 build_llm_adapter() 指向 HttpChatAdapter 即可，
+    PlayerBrain 与模拟层无感知。
+
+    它的"决策"非常保守：优先喝水、吃、休息，其次观察，绝不产生非法行动。
+    这不是要模拟一个聪明的玩家，而是要模拟「一个 LLM 成功回包」的形状，
+    让下游 JSON 解析、safe_action、验证器、执行、反馈这一整条链路被真实执行。
+    """
+
+    name = "mock"
+
+    def __init__(self, script: str = "cautious_survivor"):
+        self.script = script
+        self.calls = 0
+
+    def complete(self, system: str, user: str, timeout: float = 20.0) -> str:
+        import re
+        self.calls += 1
+        # 保守求生脚本：基于 user 里的身体状态，选一个安全行动。
+        # 只做「一定合法」的通用行动：rest 无前提；observe 无前提；
+        # drink 需要 pos（这里从已知 water 地块无法简单定位，故 drink 只能
+        # 由真实 LLM 或更聪明的脚本触发）——mock 的目标是"链路可跑通"，
+        # 不是"活得久"，因此优先用 rest/observe 这两个永远合法的行动。
+        snapshot = user
+
+        def num(key):
+            m = re.search(r'"' + key + r'"\s*:\s*([0-9.]+)', snapshot)
+            return float(m.group(1)) if m else 0.0
+
+        thirst = num("口渴")
+        hunger = num("饥饿")
+        fatigue = num("疲劳")
+        if fatigue > 75:
+            action = {"name": "rest", "params": {"ticks": 4}}
+            text = "太累了，歇一会"
+        elif thirst > 50:
+            action = {"name": "observe", "params": {}}
+            text = "有点渴了，先看看哪里有水"
+        elif hunger > 50:
+            action = {"name": "observe", "params": {}}
+            text = "饿了，找找吃的"
+        else:
+            action = {"name": "observe", "params": {}}
+            text = "看看周围有什么"
+        return json.dumps({"text": text, "action": action, "claims": [], "goal": "活下去"}, ensure_ascii=False)
+
+
 # =====================================================================
 # 六、调度器：按需调用 AI（文档 4.3）
 # =====================================================================
@@ -969,3 +1116,30 @@ class AiScheduler:
         else:
             backoff = 0
         person.defer_until = world.tick + backoff
+
+
+# =====================================================================
+# 七、LLM 适配器工厂：从环境变量读配置，缺省用本地 mock
+# =====================================================================
+
+def build_llm_adapter(env: dict | None = None) -> ModelAdapter:
+    """构造一个模型适配器，优先用环境变量配置的真实模型，否则退回本地 mock。
+
+    环境变量（OpenAI 兼容接口）：
+      WANSHENG_LLM_BASE_URL   API 基地址，例如 http://localhost:11434/v1（Ollama）
+      WANSHENG_LLM_API_KEY   API key（本地服务可不填）
+      WANSHENG_LLM_MODEL     模型名，例如 qwen2.5 / gpt-4o-mini
+      WANSHENG_LLM_SCRIPT    缺省 mock 的脚本名（cautious_survivor）
+
+    只要 base_url 和 model 任一缺失，就退回 MockChatAdapter ——
+    这样项目不联网也能跑通整个「玩家介入」链路，接真实模型时只改环境变量。
+    """
+    import os
+    env = os.environ if env is None else env
+    base_url = env.get("WANSHENG_LLM_BASE_URL", "").strip()
+    model = env.get("WANSHENG_LLM_MODEL", "").strip()
+    if base_url and model:
+        api_key = env.get("WANSHENG_LLM_API_KEY", "")
+        return HttpChatAdapter(base_url=base_url, api_key=api_key, model=model)
+    script = env.get("WANSHENG_LLM_SCRIPT", "cautious_survivor").strip()
+    return MockChatAdapter(script=script)

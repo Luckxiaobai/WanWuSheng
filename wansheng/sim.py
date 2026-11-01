@@ -28,11 +28,32 @@ THIRST_RATE = 1.70
 FATIGUE_RATE = 3.80
 YEAR_PER_TICK = 1.0 / (365.0 * 24.0)
 
-# ---- 季节系统（抄自参考实现）----
-# 360天一年，90天一季：春(0) 夏(1) 秋(2) 冬(3)
-DAYS_PER_YEAR = 360
-SEASON_LEN = 90
-SEASON_NAMES = ("春", "夏", "秋", "冬")
+# ---- 季节系统常量已移到 config.py，从这里再导出以便旧调用处不用改 ----
+from .config import (  # noqa: E402
+    DAYS_PER_YEAR, SEASON_LEN, SEASON_NAMES, season_index, season_name, year_of,
+)
+
+# ---- 体温系统（每 tick = 1 小时）----
+# 这里的数值原来写成了「每天」的量级，却按「每 tick」施加，量纲错了 24 倍：
+# 冬天 -1.5/tick × 24 = 每天 -36，而初始 warmth 只有 70，两天就归零；
+# 归零后每 tick 扣 2.0 健康，100 健康只能撑 50 小时 ——
+# 实测第 189 天（深冬）18 人同时冻死，所有种子都在第 189 天左右全灭。
+#
+# 现在按天定义，再除以 ticks_per_day 换算成每 tick：
+#   冬天露天：每天 -36 度（约两天冻僵，但搭了棚子就能熬过去）
+#   冬天有棚（shelter=1）：每天 -12
+#   冬天有房（shelter=2）：每天 +12（生火取暖，能回升）
+#   秋天：每天 -6 / 有遮蔽更好
+#   夏天：每天 +7
+#   春天：每天 +2（回暖）
+WARMTH_PER_DAY = {
+    3: (-36.0, -12.0, 12.0),   # 冬
+    2: (-6.0, -2.0, 4.0),      # 秋
+    1: (7.0, 7.0, 7.0),        # 夏
+    0: (2.0, 2.0, 2.0),        # 春
+}
+WARMTH_FROZEN = 15.0   # 低于此值开始受伤
+WARMTH_COLD = 30.0     # 低于此值轻微受伤
 
 # 季节对资源生长的倍率（春最快，冬最慢）
 SEASON_GROWTH_MULT = (1.7, 1.15, 0.62, 0.20)
@@ -42,17 +63,18 @@ SEASON_HUNGER_MULT = (1.0, 1.0, 1.1, 1.3)
 SEASON_THIRST_MULT = (1.0, 1.3, 1.0, 0.9)
 
 
-def season_index(day: float) -> int:
-    """根据天数返回季节索引：0=春, 1=夏, 2=秋, 3=冬"""
-    return int((day % DAYS_PER_YEAR) // SEASON_LEN)
+# 人物 sex 的取值是 "女" / "男"（见 world.populate）。集中在这里判断，
+# 避免各处散落字符串比较写错。曾经 sim.reproduce 里写成 `p.sex != "f"`，
+# 而 "女" != "f" 恒为真，导致生育永远不会发生。
+FEMALE = "女"
 
 
-def season_name(day: float) -> str:
-    return SEASON_NAMES[season_index(day)]
+def is_female(person) -> bool:
+    return person.sex == FEMALE
 
 
-def year_of(day: float) -> int:
-    return int(day // DAYS_PER_YEAR) + 1
+def is_male(person) -> bool:
+    return person.sex == "男"
 
 # ---- 资源再生速率（每 tick）。0 表示不可再生 ----
 REGEN_RATE = {
@@ -133,7 +155,35 @@ class Simulation:
         self.poll_brains()
 
         if w.tick % w.cfg.ticks_per_day == 0:
+            self._record_daily_resource()
             self.compact_history()
+
+    def _record_daily_resource(self) -> None:
+        """每天结束时记录一份资源快照（诊断用，回答"冬天到底缺不缺粮"）。
+
+        只读、只追加，绝不影响任何规则结算。之所以要它：光是"最终死因"看不出
+        资源何时开始恶化，把每天的库存、人口、住房列成曲线，才能判断是储备不足
+        还是采集跟不上。
+        """
+        w = self.world
+        t = w.terrain
+        alive = w.living()
+        food_held = sum(
+            it.qty for p in alive for it in w.held_items(p)
+            if it.definition.category == "food"
+        )
+        berries = float(t.resource["berry"].sum())
+        shelter_tiles = int((t.shelter >= 1).sum())
+        house_tiles = int((t.shelter >= 2).sum())
+        w.daily_resources.append({
+            "day": round(w.day, 1),
+            "season": season_name(w.day),
+            "population": len(alive),
+            "berries_on_map": round(berries, 1),
+            "food_carried": food_held,
+            "shelter_tiles": shelter_tiles,
+            "house_tiles": house_tiles,
+        })
 
     def run(self, ticks: int) -> None:
         for _ in range(int(ticks)):
@@ -160,35 +210,44 @@ class Simulation:
             if not resting:
                 p.fatigue = min(BODY_MAX, p.fatigue + FATIGUE_RATE)
 
-            # 体温变化：冬天冷，夏天热，有遮蔽的地方暖和
-            shelter = self.world.terrain.shelter[p.pos[1], p.pos[0]]
-            if si == 3:  # 冬天
-                warmth_change = -1.5 + shelter * 1.0
-            elif si == 2:  # 秋天
-                warmth_change = -0.5 + shelter * 0.5
-            elif si == 1:  # 夏天
-                warmth_change = 0.3
-            else:  # 春天
-                warmth_change = 0.0
-            p.warmth = max(0.0, min(100.0, p.warmth + warmth_change))
+            # 体温变化：按天定义的温度变化换算成每 tick。
+            # shelter 是 0=露天 / 1=棚 / 2=房子，取值可能是 float，先取整再夹到 [0,2]。
+            shelter = int(max(0, min(2, round(float(
+                self.world.terrain.shelter[p.pos[1], p.pos[0]])))))
+            per_day = WARMTH_PER_DAY[si][shelter]
+            p.warmth = max(0.0, min(100.0, p.warmth + per_day / self.world.cfg.ticks_per_day))
 
-            dmg = 0.0
+            # ---- 分项伤害：每类伤害单独计算并记录，最后汇总 ----
+            # 为什么拆开：之前把所有 dmg 加在一起、再用 if/elif 判断死因，
+            # 导致「最后执行的 branch 被当成死因」，而多个因素共同致死时完全看不出
+            # 谁才是主因。这里每类伤害独立计算，既算总伤害，也累计到诊断史里。
+            dmg_cold = 0.0
+            dmg_hunger = 0.0
+            dmg_thirst = 0.0
+            dmg_fatigue = 0.0
+
             if p.thirst > 88:
-                dmg += 3.5
+                dmg_thirst = 3.5
             elif p.thirst > 75:
-                dmg += 1.2
+                dmg_thirst = 1.2
             if p.hunger > 88:
-                dmg += 2.2
+                dmg_hunger = 2.2
             elif p.hunger > 75:
-                dmg += 0.8
+                dmg_hunger = 0.8
             if p.fatigue > 95:
-                dmg += 0.5
-            if p.warmth < 15:
-                dmg += 2.0  # 冻坏了
-            elif p.warmth < 30:
-                dmg += 0.6  # 有点冷
+                dmg_fatigue = 0.5
+            if p.warmth < WARMTH_FROZEN:
+                dmg_cold = 2.0      # 冻坏了
+            elif p.warmth < WARMTH_COLD:
+                dmg_cold = 0.6      # 有点冷
 
+            dmg = dmg_cold + dmg_hunger + dmg_thirst + dmg_fatigue
             if dmg > 0:
+                # 累计到诊断史（每种伤害只记实际造成的量）
+                for src, val in (("cold", dmg_cold), ("hunger", dmg_hunger),
+                                 ("thirst", dmg_thirst), ("fatigue", dmg_fatigue)):
+                    if val > 0:
+                        p.dmg_history[src] = p.dmg_history.get(src, 0.0) + val
                 p.health = max(0.0, p.health - dmg)
             elif p.health > 0 and p.hunger < 45 and p.thirst < 45 and p.fatigue < 70:
                 # health 恰好为 0 的人不再自然恢复，交由 settle_deaths 处理
@@ -197,12 +256,30 @@ class Simulation:
             p.age_years += YEAR_PER_TICK
 
     def _death_cause(self, p: Person) -> str:
+        """死亡直接原因：不是看"哪个阈值先越过"，而是看"哪类伤害累计最多"。
+
+        之前是 if/elif 依序判断 thirst/hunger/fatigue，最后兜底成"伤病"。
+        这有个致命盲区：当冷+饿共同致死时，冷永远不会被识别，
+        死因一律显示"伤病"，导致无法定位真凶。现在按累计伤害溯源。
+        """
+        keys = {
+            "cold": "失温", "hunger": "饥饿", "thirst": "脱水",
+            "fatigue": "力竭", "illness": "伤病",
+        }
+        # 优先看累计伤害最大的来源
+        if p.dmg_history:
+            worst = max(p.dmg_history, key=lambda k: p.dmg_history[k])
+            if p.dmg_history[worst] > 0:
+                return keys.get(worst, worst)
+        # 没有伤害记录（例如出生即死、脚本直接置零）时退回阈值判断
         if p.thirst > 85:
             return "脱水"
         if p.hunger > 85:
             return "饥饿"
         if p.fatigue > 95:
             return "力竭"
+        if p.warmth < WARMTH_FROZEN:
+            return "失温"
         return "伤病"
 
     def settle_deaths(self) -> list[Person]:
@@ -226,6 +303,15 @@ class Simulation:
                 "age_years": round(p.age_years, 1),
                 "pos": p.pos,
                 "cause": p.death_cause,
+                # 死亡诊断：直接原因 + 分项累计伤害（谁扣血最多）
+                "dmg_history": {k: round(v, 2) for k, v in sorted(p.dmg_history.items())},
+                "final_state": {
+                    "health": round(p.health, 1),
+                    "warmth": round(p.warmth, 1),
+                    "hunger": round(p.hunger, 1),
+                    "thirst": round(p.thirst, 1),
+                    "fatigue": round(p.fatigue, 1),
+                },
                 "mother_id": p.mother_id,
                 "father_id": p.father_id,
                 "partner_id": p.partner_id,
@@ -252,9 +338,14 @@ class Simulation:
             died.append(p)
         return died
 
-    # ---- 生育系统（抄自参考实现，适配万物生）----
+    # ---- 生育系统 ----
     PREGNANCY_TICKS = 100 * 24      # 怀孕100天 = 2400 ticks
     BIRTH_COOLDOWN_TICKS = 220 * 24  # 产后冷却220天
+    # 软性人口上限：超过这个数就不再生孩子，防止无限增长。
+    # 注意：这里曾是 22，但初始人口是 40，且（修好生存后）前 160 天零死亡，
+    # 于是 `len(living()) < 22` 恒为假，怀孕逻辑从不进入，出生恒为 0。
+    # 现在改为按世界实际能养活的人口估算，且与初始人口脱钩。
+    REPRODUCE_CAP = 80
 
     def reproduce(self) -> list[Person]:
         """推进怀孕、生产、新人口诞生。返回新出生的孩子列表。"""
@@ -275,9 +366,13 @@ class Simulation:
                 p.birth_cooldown -= 1
 
         # 3. 符合条件的伴侣有概率怀孕
-        if len(w.living()) < 22:  # 人口上限，防止无限增长
+        if len(w.living()) < self.REPRODUCE_CAP:  # 软性人口上限，防止无限增长
             for p in w.living():
-                if p.sex != "f" or p.pregnant_ticks is not None:
+                # 注意：sex 的取值是 "女"/"男"（见 world.populate），不是 "f"/"m"。
+                # 这里曾经写成 p.sex != "f"，而 "女" != "f" 恒为真，
+                # 于是所有女性都被跳过，生育永远不会发生 ——
+                # 实测 400 天累计出生 0 人，人口只减不增。
+                if not is_female(p) or p.pregnant_ticks is not None:
                     continue
                 # 年龄18~46岁，不在冷却期，饥饿不严重
                 if p.age_years < 18 or p.age_years > 46:
@@ -304,7 +399,11 @@ class Simulation:
                 # 怀孕概率：人口越少概率越高
                 pop = len(w.living())
                 chance = 0.02 if pop < 8 else 0.01 if pop < 14 else 0.004
-                if w.rng("reproduce").random() < chance:
+                # 注意用 stream() 取命名子流，不能写 w.rng(...) ——
+                # World.rng 是 Rng 对象，不是可调用函数。
+                # 这里曾写成 w.rng("reproduce")，一进入就抛 TypeError，
+                # 于是生育链路的每一步都是坏的。
+                if w.rng.stream("reproduce").chance(chance):
                     p.pregnant_ticks = 0
                     w.add_event("birth", f"{p.name} 怀孕了，孩子的父亲是 {partner.name}",
                                 actors=[p.pid, partner.pid], pos=p.pos, importance=0.7)
@@ -313,6 +412,7 @@ class Simulation:
         player_alive = any(p.alive and p.is_player for p in self.world.people.values())
         if not player_alive and newborns:
             newborns[0].is_player = True
+            newborns[0].model_id = "player"   # 关键：转世的人仍由玩家脑驱动，而不是退回脚本脑
             self.world.player_id = newborns[0].pid
             self.world.add_chronicle("player", f"你转世成了{newborns[0].name}", important=True)
 
@@ -422,7 +522,7 @@ class Simulation:
         baby = Person(
             pid=pid,
             name=f"{mother.name[0]}家的孩子",
-            sex="女" if w.rng("baby_sex").random() < 0.5 else "男",
+            sex="女" if w.rng.stream("baby_sex").chance(0.5) else "男",
             birth_tick=w.tick,
             age_years=0.0,
             pos=mother.pos,
@@ -443,7 +543,7 @@ class Simulation:
             mom_val = mother.traits.get(key, 0.5)
             dad_val = father.traits.get(key, 0.5) if father else 0.5
             base = (mom_val + dad_val) / 2.0
-            jitter = w.rng("baby_trait").uniform(-0.15, 0.15)
+            jitter = w.rng.stream("baby_trait").uniform(-0.15, 0.15)
             return min(1.0, max(0.1, base + jitter))
 
         baby.traits["curious"] = _inherit_trait("curious")

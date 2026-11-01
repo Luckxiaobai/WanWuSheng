@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import RUNS_DIR, __version__
 from .actions import known_actions
-from .ai import ClaimingBrain, ScriptedBrain
+from .ai import ClaimingBrain, PlayerBrain, ScriptedBrain, build_llm_adapter
 from .config import ENVIRONMENTS, WorldConfig
 from .observe import (
     LEGEND, render_claims, render_events, render_inventions, render_items,
@@ -78,6 +78,33 @@ def make_sim(world, brain: str = "scripted", trace_pids=None, fallback: bool = F
     brains = {"default": main}
     return Simulation(world, brains, trace_pids=trace_pids,
                       fallback=ScriptedBrain(width=cfg.width) if fallback else None)
+
+
+def make_player_sim(world, trace_pids=None, llm_adapter=None) -> Simulation:
+    """构造一个「有玩家」的模拟器：玩家脑绑定到 model_id="player"，
+    其余居民走脚本脑。玩家角色由 world.player_id 或 is_player 标记决定。"""
+    cfg = world.cfg
+    adapter = llm_adapter or build_llm_adapter()
+    brains = {
+        "default": ScriptedBrain(width=cfg.width),
+        "player": PlayerBrain(adapter),
+    }
+    return Simulation(world, brains, trace_pids=trace_pids,
+                      fallback=ScriptedBrain(width=cfg.width))
+
+
+def mark_player(world, pid: int | None) -> int:
+    """把某个人物标记为玩家，返回其 pid。pid 为 None 时选第一个活着的成年人。"""
+    if pid is not None and pid in world.people:
+        p = world.people[pid]
+    else:
+        p = world.living()[0] if world.living() else None
+    if p is None:
+        raise RuntimeError("世界里没有可扮演的人物")
+    p.is_player = True
+    p.model_id = "player"
+    world.player_id = p.pid
+    return p.pid
 
 
 # =====================================================================
@@ -257,6 +284,64 @@ def cmd_run(args) -> int:
 
 
 # =====================================================================
+# play：玩家介入（LLM 驱动玩家角色）
+# =====================================================================
+
+def cmd_play(args) -> int:
+    """玩家介入模式：用一个真实 LLM（或缺省本地 mock）驱动玩家角色游玩。
+
+    每推进一天，打印玩家的状态与决策，玩家死后自动投胎成下一个新生儿。
+    """
+    from .ai import build_llm_adapter
+
+    cfg = make_config(args)
+    world = create_world(cfg)
+    player_pid = mark_player(world, args.pid)
+    player = world.people[player_pid]
+
+    adapter = build_llm_adapter()
+    adapter_kind = getattr(adapter, "name", type(adapter).__name__)
+
+    trace_pids = {player_pid}
+    sim = make_player_sim(world, trace_pids=trace_pids, llm_adapter=adapter)
+
+    print("=" * 72)
+    print(f"《万物生》· 玩家介入模式")
+    print(f"种子 {cfg.seed}　地图 {cfg.width}×{cfg.height}　初始人口 {cfg.people}")
+    print(f"玩家：{player.name}（#{player.pid}，{player.sex}，{player.age_years:.0f} 岁）")
+    print(f"模型适配器：{adapter_kind}（设 WANSHENG_LLM_BASE_URL 与 WANSHENG_LLM_MODEL 换真实模型）")
+    print("=" * 72)
+
+    for day in range(1, args.days + 1):
+        sim.run_days(1)
+
+        cur = world.people.get(world.player_id)
+        if cur is None or not cur.alive:
+            # 玩家死了但还没投胎（可能这轮没有新生儿）
+            print(f"\n[第 {world.day:.0f} 天] 玩家已死亡，等待投胎……")
+        else:
+            # 检查是否发生了投胎（player_id 变了）
+            if cur.pid != player_pid:
+                print(f"\n[第 {world.day:.0f} 天] 投胎：你成了 {cur.name}（#{cur.pid}）")
+                player_pid = cur.pid
+                sim.trace_pids = {player_pid}
+            print(f"[第 {world.day:.0f} 天] {cur.name}："
+                  f"饥饿{cur.hunger:.0f} 口渴{cur.thirst:.0f} 疲劳{cur.fatigue:.0f} "
+                  f"健康{cur.health:.0f} 体温{cur.warmth:.0f}　位置{cur.pos}")
+
+        if args.interval > 0 and day % args.interval == 0:
+            s = sim.stats()
+            print(f"  （人口 {s['population']}，死亡 {s['deaths']}，AI 调用 {s['ai_calls']}）")
+
+    print()
+    print(render_person(world, world.player_id))
+    if args.save:
+        save_world(world, args.save)
+        print(f"\n已保存到 {args.save}")
+    return 0
+
+
+# =====================================================================
 # claims / persist / selftest / trace
 # =====================================================================
 
@@ -407,6 +492,15 @@ def build_parser() -> argparse.ArgumentParser:
                     help="追踪某个人物的行动闭环（可重复）")
     sp.add_argument("--trace-limit", type=int, default=80)
     sp.set_defaults(func=cmd_run)
+
+    sp = sub.add_parser("play", help="玩家介入：LLM 驱动一个玩家角色游玩（死后投胎）")
+    add_world_args(sp, people=40, days=30, width=48, height=48)
+    sp.add_argument("--pid", type=int, default=None,
+                    help="指定某个人物作为玩家（缺省选第一个成年人）")
+    sp.add_argument("--interval", type=int, default=1,
+                    help="每推进 N 天打印一次人口统计（0 表示不打印）")
+    sp.add_argument("--save", type=Path, default=None, help="跑完保存到该路径")
+    sp.set_defaults(func=cmd_play)
 
     sp = sub.add_parser("claims", help="演示「AI 宣称不能改写世界状态」")
     sp.add_argument("--seed", type=int, default=777)
